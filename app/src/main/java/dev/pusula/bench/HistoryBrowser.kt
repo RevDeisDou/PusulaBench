@@ -58,6 +58,7 @@ import kotlinx.coroutines.launch
 internal enum class HistoryFilter(val label: String) {
     All("Tümü"),
     CpuV2("Normal"),
+    Modern("Modern"),
     CpuV1("Eski profil"),
     Stress("Stres"),
 }
@@ -70,6 +71,10 @@ internal sealed interface HistoryEntry {
         override val time: Long get() = run.time
     }
 
+    data class Modern(override val key: String, val run: RunResult) : HistoryEntry {
+        override val time: Long get() = run.time
+    }
+
     data class Stress(override val key: String, val result: StressResult) : HistoryEntry {
         override val time: Long get() = result.time
     }
@@ -79,6 +84,7 @@ internal fun historyRows(
     history: List<RunResult>,
     stressHistory: List<StressResult>,
     selectedFilter: HistoryFilter,
+    modernHistory: List<RunResult> = emptyList(),
 ): List<HistoryEntry> =
     buildList {
         if (selectedFilter == HistoryFilter.All || selectedFilter == HistoryFilter.CpuV2 || selectedFilter == HistoryFilter.CpuV1) {
@@ -87,9 +93,14 @@ internal fun historyRows(
                     HistoryFilter.All -> true
                     HistoryFilter.CpuV2 -> run.isV3()
                     HistoryFilter.CpuV1 -> run.isLegacy()
-                    HistoryFilter.Stress -> false
+                    HistoryFilter.Modern, HistoryFilter.Stress -> false
                 }
                 if (match) add(HistoryEntry.Normal("n_${run.time}_$index", run))
+            }
+        }
+        if (selectedFilter == HistoryFilter.All || selectedFilter == HistoryFilter.Modern) {
+            modernHistory.forEachIndexed { index, run ->
+                add(HistoryEntry.Modern("m_${run.time}_$index", run))
             }
         }
         if (selectedFilter == HistoryFilter.All || selectedFilter == HistoryFilter.Stress) {
@@ -106,6 +117,8 @@ internal fun HistoryBrowser(
     onBack: () -> Unit,
     onNormal: (RunResult) -> Unit,
     onStress: (StressResult) -> Unit,
+    modernHistory: List<RunResult> = emptyList(),
+    onModern: (RunResult) -> Unit = onNormal,
 ) {
     BackHandler(onBack = onBack)
 
@@ -114,23 +127,25 @@ internal fun HistoryBrowser(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    val counts = remember(history, stressHistory) {
+    val counts = remember(history, modernHistory, stressHistory) {
         val current = history.count { it.isV3() }
         val legacy = history.count { it.isLegacy() }
+        val modern = modernHistory.size
         val stress = stressHistory.size
         mapOf(
-            HistoryFilter.All to (history.size + stress),
+            HistoryFilter.All to (history.size + modern + stress),
             HistoryFilter.CpuV2 to current,
+            HistoryFilter.Modern to modern,
             HistoryFilter.CpuV1 to legacy,
             HistoryFilter.Stress to stress,
         )
     }
 
-    val entries = remember(history, stressHistory, selectedFilter) {
-        historyRows(history, stressHistory, selectedFilter)
+    val entries = remember(history, modernHistory, stressHistory, selectedFilter) {
+        historyRows(history, stressHistory, selectedFilter, modernHistory)
     }
 
-    val totalCount = history.size + stressHistory.size
+    val totalCount = history.size + modernHistory.size + stressHistory.size
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     MaterialTheme(colorScheme = PusulaColorScheme) {
@@ -191,6 +206,11 @@ internal fun HistoryBrowser(
                                 is HistoryEntry.Normal -> NormalHistoryRow(
                                     run = entry.run,
                                     onClick = { onNormal(entry.run) },
+                                )
+                                is HistoryEntry.Modern -> NormalHistoryRow(
+                                    run = entry.run,
+                                    isModern = true,
+                                    onClick = { onModern(entry.run) },
                                 )
                                 is HistoryEntry.Stress -> StressHistoryRow(
                                     result = entry.result,
@@ -282,11 +302,13 @@ private fun HistoryFilterRow(
         visibleFilters.forEach { filter ->
             val isSelected = filter == selected
             val accent = when (filter) {
+                HistoryFilter.Modern -> IndigoModern
                 HistoryFilter.Stress, HistoryFilter.CpuV1 -> Apricot
                 HistoryFilter.All, HistoryFilter.CpuV2 -> Turquoise
             }
             val bg = when {
                 !isSelected -> NavySurface
+                filter == HistoryFilter.Modern -> IndigoTint
                 filter == HistoryFilter.Stress || filter == HistoryFilter.CpuV1 -> ApricotTint
                 else -> TurquoiseTint
             }
@@ -333,11 +355,25 @@ private fun HistoryFilterRow(
 @Composable
 private fun NormalHistoryRow(
     run: RunResult,
+    isModern: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val isCurrent = run.isV3()
-    val accent = if (isCurrent) Turquoise else Apricot
-    val badgeBg = if (isCurrent) TurquoiseTint else ApricotTint
+    val isCurrent = !isModern && run.isV3()
+    val accent = when {
+        isModern -> IndigoModern
+        isCurrent -> Turquoise
+        else -> Apricot
+    }
+    val badgeBg = when {
+        isModern -> IndigoTint
+        isCurrent -> TurquoiseTint
+        else -> ApricotTint
+    }
+    val badgeText = when {
+        isModern -> "Modern"
+        isCurrent -> "Normal"
+        else -> "Eski profil"
+    }
     val tempSummary = formatRowTemp(run.startTemp, run.endTemp)
     val shape = RoundedCornerShape(15.dp)
 
@@ -384,7 +420,7 @@ private fun NormalHistoryRow(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     MiniBadge(
-                        text = if (isCurrent) "Normal" else "Eski profil",
+                        text = badgeText,
                         color = accent,
                         bg = badgeBg,
                     )

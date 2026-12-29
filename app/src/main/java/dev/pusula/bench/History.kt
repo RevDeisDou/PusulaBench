@@ -11,6 +11,12 @@ internal object History {
         check(prefs(context).edit().putString("runs", encode(runs)).commit())
         return runs
     }
+    fun modern(context: Context) = decode(prefs(context).getString("modern", null) ?: "[]")
+    fun saveModern(context: Context, result: RunResult): List<RunResult> {
+        val runs = (listOf(result) + modern(context)).take(50)
+        check(prefs(context).edit().putString("modern", encode(runs)).commit())
+        return runs
+    }
 
     fun encode(runs: List<RunResult>) = JSONArray().apply {
         for (r in runs) put(JSONArray().put(r.time).put(r.threads)

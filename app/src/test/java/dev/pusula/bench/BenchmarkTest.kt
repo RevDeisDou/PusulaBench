@@ -24,6 +24,13 @@ class BenchmarkTest {
             assertEquals(a, Workloads.run(kind, 42, ws))
             assertNotEquals(a, Workloads.run(kind, 43, ws))
         }
+        val mws = Workloads.allocateModernWorkspace()
+        for (kind in 0..5) {
+            val a = Workloads.runModern(kind, 42, 0, mws)
+            assertNotEquals(0, a)
+            assertEquals(a, Workloads.runModern(kind, 42, 0, mws))
+            assertNotEquals(a, Workloads.runModern(kind, 43, 0, mws))
+        }
         assertNotEquals(Workloads.probe(42, 5000), Workloads.probe(43, 5000))
         val started = CompletableDeferred<Unit>()
         val job = launch(Dispatchers.Default) {

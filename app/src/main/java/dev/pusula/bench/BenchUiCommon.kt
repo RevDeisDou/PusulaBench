@@ -60,6 +60,9 @@ internal val Apricot = Color(0xFFFFA96E)
 internal val ApricotDeep = Color(0xFFE87846)
 internal val ApricotTint = Color(0xFF3A2424)
 
+internal val IndigoModern = Color(0xFF9A8CFF)
+internal val IndigoTint = Color(0xFF1E2248)
+
 internal val CoralAlert = Color(0xFFFF7A61)
 internal val CoralTint = Color(0xFF3B1E24)
 
@@ -87,6 +90,7 @@ internal val TrLocale: Locale = Locale.forLanguageTag("tr-TR")
 
 internal enum class BenchMode {
     Normal,
+    Modern,
     Stress,
 }
 
@@ -104,6 +108,15 @@ internal val WorkloadsV3 = listOf(
     WorkloadSpec("Sıkıştırma", "256 KB LZ77 sıkıştırma ve açma"),
     WorkloadSpec("Fizik", "256 cisimli 3B etkileşim simülasyonu"),
     WorkloadSpec("Kripto & Bellek", "ChaCha20, SHA-256 ve 2 MB önbellek gezisi"),
+)
+
+internal val WorkloadsModern = listOf(
+    WorkloadSpec("Yapay Zekâ", "Int8 yapay zekâ matrisi (DotProd / I8MM)"),
+    WorkloadSpec("Kriptografi", "2 MB AES-128 ve SHA-256 (Donanım ISA)"),
+    WorkloadSpec("Veri & Metin", "1 MB yapısal ayrıştırma ve CRC32"),
+    WorkloadSpec("Işın İzleme", "3B ışın izleme ve HDR bulanıklaştırma"),
+    WorkloadSpec("Sıkıştırma", "1 MB LZ77 sıkıştırma ve doğrulama"),
+    WorkloadSpec("Bellek & Graf", "8 MB rastgele önbellek ve graf gezisi"),
 )
 
 internal val WorkloadsV2 = listOf(

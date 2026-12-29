@@ -140,7 +140,7 @@ internal fun ModeSelectorCard(
                     .background(NavyAbyss.copy(alpha = 0.72f))
                     .border(1.dp, NavyBorder.copy(alpha = 0.75f), RoundedCornerShape(12.dp))
                     .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 ModeSegmentButton(
                     modifier = Modifier.weight(1f),
@@ -150,6 +150,15 @@ internal fun ModeSelectorCard(
                     accent = Turquoise,
                     accentTint = TurquoiseTint,
                     onClick = { onSelectMode(BenchMode.Normal) },
+                )
+                ModeSegmentButton(
+                    modifier = Modifier.weight(1f),
+                    title = "Modern",
+                    subtitle = "~35 sn",
+                    selected = selectedMode == BenchMode.Modern,
+                    accent = IndigoModern,
+                    accentTint = IndigoTint,
+                    onClick = { onSelectMode(BenchMode.Modern) },
                 )
                 ModeSegmentButton(
                     modifier = Modifier.weight(1f),
@@ -226,26 +235,30 @@ private fun ModeSegmentButton(
         shape = shape,
         border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.55f)) else null,
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 9.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(horizontal = 6.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             Text(
                 text = title,
                 color = if (selected) accent else InkPrimary,
-                fontSize = 13.5.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = " · $subtitle",
+                text = subtitle,
                 color = if (selected) accent.copy(alpha = 0.85f) else InkMuted,
-                fontSize = 11.5.sp,
+                fontSize = 10.5.sp,
                 style = TextStyle(fontFeatureSettings = "tnum"),
                 maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

@@ -17,12 +17,17 @@ import kotlinx.coroutines.isActive
 internal object Workloads {
     init { System.loadLibrary("pusula_cpu") }
     external fun workspaceBytes(): Int
+    external fun modernWorkspaceBytes(): Int
     external fun pin(cpu: Int): Int
     external fun probe(seed: Int, rounds: Int): Int
     external fun runBatch(kind: Int, seed: Int, iterations: Int, workspace: ByteBuffer): Int
+    external fun runModernBatch(kind: Int, seed: Int, features: Int, iterations: Int, workspace: ByteBuffer): Int
 
     fun allocateWorkspace(): ByteBuffer = ByteBuffer.allocateDirect(workspaceBytes())
+    fun allocateModernWorkspace(): ByteBuffer = ByteBuffer.allocateDirect(modernWorkspaceBytes())
     fun run(kind: Int, seed: Int, workspace: ByteBuffer): Int = runBatch(kind, seed, 1, workspace)
+    fun runModern(kind: Int, seed: Int, features: Int, workspace: ByteBuffer): Int =
+        runModernBatch(kind, seed, features, 1, workspace)
 }
 
 data class RunResult(
@@ -67,11 +72,17 @@ data class StressResult(
 internal class Benchmark(private val threads: Int) {
     init { require(threads in 1..64) }
 
-    private class Workers(val size: Int, val ctx: kotlin.coroutines.CoroutineContext) {
+    private class Workers(
+        val size: Int,
+        val ctx: kotlin.coroutines.CoroutineContext,
+        modern: Boolean = false,
+    ) {
         val pool = Executors.newFixedThreadPool(size)
-        val workspaces = List(size) { Workloads.allocateWorkspace() }
+        val workspaces = List(size) {
+            if (modern) Workloads.allocateModernWorkspace() else Workloads.allocateWorkspace()
+        }
 
-        fun measure(kind: Int, millis: Long): Double {
+        fun measure(kind: Int, millis: Long, modern: Boolean = false, features: Int = 0): Double {
             ctx.ensureActive()
             val ready = CountDownLatch(size)
             val go = CountDownLatch(1)
@@ -85,7 +96,9 @@ internal class Benchmark(private val threads: Int) {
                     val startNs = System.nanoTime()
                     var count = 0
                     while (ctx.isActive && !Thread.currentThread().isInterrupted) {
-                        Workloads.runBatch(kind, worker * 1_000_003 + count, 1, ws)
+                        val seed = worker * 1_000_003 + count
+                        if (modern) Workloads.runModernBatch(kind, seed, features, 1, ws)
+                        else Workloads.runBatch(kind, seed, 1, ws)
                         count++
                         if (System.nanoTime() >= deadline) break
                     }
@@ -96,7 +109,7 @@ internal class Benchmark(private val threads: Int) {
             check(ready.await(5, TimeUnit.SECONDS))
             end.set(System.nanoTime() + millis * 1_000_000L)
             go.countDown()
-            val rate = tasks.sumOf { it.get(15, TimeUnit.SECONDS) }
+            val rate = tasks.sumOf { it.get(20, TimeUnit.SECONDS) }
             ctx.ensureActive()
             return rate.coerceAtLeast(1e-6)
         }
@@ -140,6 +153,79 @@ internal class Benchmark(private val threads: Int) {
             }
         }
         val single = phase(1, true)
+        val multi = phase(threads, false)
+        ctx.ensureActive()
+        onProgress(1f, "Sonuçlar kaydediliyor")
+        return RunResult(System.currentTimeMillis(), threads, single, multi, startTemp, temperature(), core)
+    }
+
+    /**
+     * Geekbench-6-inspired Modern mode: short peak bursts separated by brief cooldown
+     * pauses and runtime ARM64 hardware ISA acceleration (`AES`, `SHA2`, `CRC32`,
+     * `DotProd`, `I8MM`) over 8 MiB modern workloads (~35 seconds total).
+     */
+    suspend fun runModern(
+        features: Int,
+        temperature: () -> Double?,
+        onProgress: (Float, String) -> Unit,
+    ): RunResult {
+        val ctx = currentCoroutineContext()
+        ctx.ensureActive()
+        val names = listOf("Yapay Zekâ", "Kriptografi", "Veri & Metin", "Işın İzleme", "Sıkıştırma", "Bellek & Graf")
+        val checkWs = Workloads.allocateModernWorkspace()
+        for (kind in names.indices) {
+            val first = Workloads.runModern(kind, 42, features, checkWs)
+            check(
+                first != 0 &&
+                    first == Workloads.runModern(kind, 42, features, checkWs) &&
+                    first != Workloads.runModern(kind, 43, features, checkWs)
+            )
+        }
+        val startTemp = temperature()
+        var core: Int? = null
+        // 6 workloads × (250 ramp + 3×450 burst + 5×600ms pauses) × 2 phases + 1500ms phase pause = ~26.7s compute + pauses (~30-35s wall).
+        val totalBudgetMs = 2 * (6 * (250L + 3 * 450L) + 5 * 600L) + 1500L
+        var elapsed = 0L
+
+        suspend fun phase(size: Int, single: Boolean): List<Double> {
+            val workers = Workers(size, ctx, modern = true)
+            try {
+                if (single) {
+                    core = workers.pool.submit<Int?> {
+                        selectAndPinFastestCore(threads)
+                    }.get(10, TimeUnit.SECONDS)
+                }
+                val phaseName = if (single) "Tek çekirdek" else "Çok çekirdek"
+                val phaseBase = if (single) 0f else 0.5f
+                return names.mapIndexed { kind, workload ->
+                    fun progressFor(ms: Long): Float {
+                        val raw = (ms.toFloat() / totalBudgetMs.toFloat()).coerceIn(0f, 0.99f)
+                        return if (single) raw.coerceAtMost(0.499f) else maxOf(phaseBase, raw)
+                    }
+                    fun sample(duration: Long, part: String): Double {
+                        val p = if (!single && kind == 0 && part == "Isınma") 0.5f else progressFor(elapsed)
+                        onProgress(p, "Modern · $phaseName · $workload · $part")
+                        elapsed += duration
+                        return workers.measure(kind, duration, modern = true, features = features)
+                    }
+                    sample(250, "Isınma")
+                    val median = List(3) { sample(450, "${it + 1}/3") }.sorted()[1]
+                    if (kind + 1 < names.size) {
+                        onProgress(progressFor(elapsed), "Modern · Soğuma")
+                        kotlinx.coroutines.delay(600L)
+                        elapsed += 600L
+                    }
+                    median
+                }
+            } finally {
+                workers.pool.shutdownNow()
+            }
+        }
+
+        val single = phase(1, true)
+        onProgress(0.495f, "Modern · Soğuma")
+        kotlinx.coroutines.delay(1500L)
+        elapsed += 1500L
         val multi = phase(threads, false)
         ctx.ensureActive()
         onProgress(1f, "Sonuçlar kaydediliyor")

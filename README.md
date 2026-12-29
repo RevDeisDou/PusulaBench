@@ -1,8 +1,19 @@
-# Pusula Bench 0.6.0-beta
+# Pusula Bench 0.7.0-beta
 
 Android 6.0 ve üzeri için çevrimdışı CPU ölçümü. Kotlin ve Compose arayüzü JNI üzerinden Rust iş yüklerini çalıştırır. Uygulama arka plana geçerse test iptal edilir. Android 10 ve sonrasında sistem ciddi veya daha yüksek termal durum bildirirse ölçüm sonlandırılır. Her modun son 50 tamamlanmış sonucu yerelde saklanır.
 
-> **Not:** Bu sürüm erken beta (`v0.6.0-beta`) aşamasındadır. V0.6 ile **Pusula CPU v3** motoru gelmiştir: 1 baytlık `memset` darboğazı kaldırılmış, iş yükleri L2/L3/RAM kullanan 4 MiB çalışma tamponuna taşınmış, 6. iş yükü (**Kripto & Bellek**) eklenmiş, `/sys` kapalı cihazlarda aktif çekirdek kalibrasyonu ve OPPO/Realme `mA` + 2S pil gücü desteği eklenmiştir.
+> **Not:** `v0.7.0-beta` ile **Normal** (~60 sn sürekli saf CPU v3) ve **Stres** modlarının yanına Geekbench 6 tarzı **Modern** modu (~35 sn, kısa patlama + soğuma araları, çalışma zamanı ARM64 donanım ISA hızlandırma: `AES`, `SHA2`, `DotProd`, `I8MM`, `CRC32` ve 8 MiB modern veri setleri) eklenmiştir.
+
+## Modern Mod • yaklaşık 35 saniye (Burst + Donanım ISA)
+
+`/proc/self/auxv` ve `/proc/cpuinfo` üzerinden işlemcinin desteklediği ARM64 donanım komut setleri çalışma zamanında güvenli biçimde algılanır (eski veya ARMv7 cihazlarda bit-birebir yazılım yoluna düşer). Her iş yükü 250 ms ısınma + 3×450 ms patlama ölçümü + 600 ms soğuma molasıyla çalışır; tek ve çok çekirdek arasında 1,5 sn soğuma verilir. Her çalışan 8 MiB doğrudan çalışma tamponunu yeniden kullanır:
+
+1. **Yapay Zekâ:** 256×256 Int8 GEMM (4 tur — donanım `I8MM smmla` → `DotProd sdot` → taşınabilir yol)
+2. **Kriptografi:** 2 MiB AES-128-CTR + SHA-256 (donanım `AES`/`SHA2` → yazılım yolu)
+3. **Veri & Metin:** 1 MiB yapısal JSON ayrıştırma + CRC32C (donanım `CRC32` → yazılım yolu)
+4. **Işın İzleme:** 192×192 3B yansımalı/gölgeli ışın izleme + 512×512 FP32 HDR bulanıklaştırma
+5. **Sıkıştırma:** 1 MiB LZ77/LZSS sıkıştırma, açma ve doğrulama
+6. **Bellek & Graf:** 8 MiB rastgele önbellek/graf gezisi (1–4 MB L3 önbellek sınırını aşar)
 
 ## V0.6 pil gücü ve cihaz bilgisi
 

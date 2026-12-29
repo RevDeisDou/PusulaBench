@@ -65,6 +65,10 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+private const val ARCHIVE_NORMAL = 0
+private const val ARCHIVE_MODERN = 1
+private const val ARCHIVE_STRESS = 2
+
 @Composable
 fun BenchScreen(
     device: String,
@@ -80,6 +84,8 @@ fun BenchScreen(
     monitoring: String,
     onMonitoring: () -> Unit,
     readiness: Readiness? = null,
+    modernHistory: List<RunResult> = emptyList(),
+    cpuFeatures: List<String> = emptyList(),
 ) {
     val isRunning = progress != null
     val safeProgress = (progress?.takeIf { it.isFinite() } ?: 0f).coerceIn(0f, 1f)
@@ -94,7 +100,7 @@ fun BenchScreen(
     }
 
     var selectedModeOrdinal by rememberSaveable { mutableIntStateOf(BenchMode.Normal.ordinal) }
-    val selectedMode = if (selectedModeOrdinal == BenchMode.Stress.ordinal) BenchMode.Stress else BenchMode.Normal
+    val selectedMode = BenchMode.entries.getOrElse(selectedModeOrdinal) { BenchMode.Normal }
     var stressSeconds by rememberSaveable { mutableIntStateOf(60) }
 
     // Separate current (6 workloads, CPU v3) and legacy (3/5 workloads) profiles
@@ -106,10 +112,11 @@ fun BenchScreen(
     val viewingLegacy = legacyHistory.isNotEmpty() && normalHistoryVersion == 1
     val activeNormalHistory = if (viewingLegacy) legacyHistory else currentHistory
     val selectedNormalRun = activeNormalHistory.firstOrNull()
+    val selectedModernRun = modernHistory.firstOrNull()
     val selectedStressRun = stressHistory.firstOrNull()
     var browsing by rememberSaveable { mutableStateOf(false) }
     var chosenTime by rememberSaveable { mutableStateOf<Long?>(null) }
-    var chosenStress by rememberSaveable { mutableStateOf(false) }
+    var chosenKind by rememberSaveable { mutableIntStateOf(ARCHIVE_NORMAL) }
     val browserState = rememberSaveableStateHolder()
 
     val runningMode = remember(isRunning, stage, selectedMode) {
@@ -118,6 +125,7 @@ fun BenchScreen(
         } else {
             val lower = stage.lowercase(TrLocale)
             when {
+                lower.contains("modern") -> BenchMode.Modern
                 lower.contains("stres") -> BenchMode.Stress
                 lower.contains("tek çekirdek") || lower.contains("çok çekirdek") -> BenchMode.Normal
                 else -> selectedMode
@@ -135,19 +143,29 @@ fun BenchScreen(
                         stressHistory = stressHistory,
                         onBack = { browsing = false },
                         onNormal = {
-                            chosenStress = false
+                            chosenKind = ARCHIVE_NORMAL
                             chosenTime = it.time
                         },
                         onStress = {
-                            chosenStress = true
+                            chosenKind = ARCHIVE_STRESS
+                            chosenTime = it.time
+                        },
+                        modernHistory = modernHistory,
+                        onModern = {
+                            chosenKind = ARCHIVE_MODERN
                             chosenTime = it.time
                         },
                     )
                 }
             } else {
-                val normal = if (!chosenStress) history.find { it.time == time } else null
-                val stress = if (chosenStress) stressHistory.find { it.time == time } else null
-                ArchivedResult(normal, stress) { chosenTime = null }
+                val normal = if (chosenKind == ARCHIVE_NORMAL) history.find { it.time == time } else null
+                val modern = if (chosenKind == ARCHIVE_MODERN) modernHistory.find { it.time == time } else null
+                val stress = if (chosenKind == ARCHIVE_STRESS) stressHistory.find { it.time == time } else null
+                ArchivedResult(
+                    run = normal ?: modern,
+                    stress = stress,
+                    isModern = chosenKind == ARCHIVE_MODERN,
+                ) { chosenTime = null }
             }
             return@MaterialTheme
         }
@@ -162,13 +180,16 @@ fun BenchScreen(
                     selectedMode = selectedMode,
                     stressSeconds = stressSeconds,
                     hasNormalV2History = currentHistory.isNotEmpty(),
+                    hasModernHistory = modernHistory.isNotEmpty(),
                     hasStressHistory = stressHistory.isNotEmpty(),
                     onStart = {
-                        if (selectedMode == BenchMode.Normal) {
-                            normalHistoryVersion = 0
-                            onStart(0)
-                        } else {
-                            onStart(stressSeconds)
+                        when (selectedMode) {
+                            BenchMode.Normal -> {
+                                normalHistoryVersion = 0
+                                onStart(0)
+                            }
+                            BenchMode.Modern -> onStart(-1)
+                            BenchMode.Stress -> onStart(stressSeconds)
                         }
                     },
                     onCancel = onCancel,
@@ -262,49 +283,74 @@ fun BenchScreen(
                             )
                         }
 
-                        if (selectedMode == BenchMode.Normal) {
-                            if (legacyHistory.isNotEmpty()) {
-                                NormalVersionSwitcher(
-                                    viewingLegacy = viewingLegacy,
-                                    currentCount = currentHistory.size,
-                                    legacyCount = legacyHistory.size,
-                                    onSelectLegacy = { isLegacy ->
-                                        normalHistoryVersion = if (isLegacy) 1 else 0
-                                    },
-                                )
-                            }
+                        when (selectedMode) {
+                            BenchMode.Normal -> {
+                                if (legacyHistory.isNotEmpty()) {
+                                    NormalVersionSwitcher(
+                                        viewingLegacy = viewingLegacy,
+                                        currentCount = currentHistory.size,
+                                        legacyCount = legacyHistory.size,
+                                        onSelectLegacy = { isLegacy ->
+                                            normalHistoryVersion = if (isLegacy) 1 else 0
+                                        },
+                                    )
+                                }
 
-                            if (selectedNormalRun == null) {
-                                EmptyReadyCard(legacyCount = legacyHistory.size)
-                            } else {
-                                SelectedRunSection(
-                                    run = selectedNormalRun,
-                                    isLatest = true,
-                                )
-                            }
+                                if (selectedNormalRun == null) {
+                                    EmptyReadyCard(legacyCount = legacyHistory.size)
+                                } else {
+                                    SelectedRunSection(
+                                        run = selectedNormalRun,
+                                        isLatest = true,
+                                    )
+                                }
 
-                            if (activeNormalHistory.size >= 2) {
-                                HistoryTrendCard(
-                                    history = activeNormalHistory,
-                                    selectedIndex = 0,
-                                    isLegacy = viewingLegacy,
-                                )
+                                if (activeNormalHistory.size >= 2) {
+                                    HistoryTrendCard(
+                                        history = activeNormalHistory,
+                                        selectedIndex = 0,
+                                        isLegacy = viewingLegacy,
+                                    )
+                                }
                             }
-                        } else {
-                            if (selectedStressRun == null) {
-                                EmptyStressReadyCard(selectedSeconds = stressSeconds)
-                            } else {
-                                SelectedStressSection(
-                                    result = selectedStressRun,
-                                    isLatest = true,
-                                )
-                            }
+                            BenchMode.Modern -> {
+                                HardwareIsaStrip(cpuFeatures = cpuFeatures)
 
-                            if (stressHistory.size >= 2) {
-                                StressTrendCard(
-                                    stressHistory = stressHistory,
-                                    selectedIndex = 0,
-                                )
+                                if (selectedModernRun == null) {
+                                    EmptyModernReadyCard(cpuFeatures = cpuFeatures)
+                                } else {
+                                    SelectedRunSection(
+                                        run = selectedModernRun,
+                                        isLatest = true,
+                                        isModern = true,
+                                    )
+                                }
+
+                                if (modernHistory.size >= 2) {
+                                    HistoryTrendCard(
+                                        history = modernHistory,
+                                        selectedIndex = 0,
+                                        isLegacy = false,
+                                        isModern = true,
+                                    )
+                                }
+                            }
+                            BenchMode.Stress -> {
+                                if (selectedStressRun == null) {
+                                    EmptyStressReadyCard(selectedSeconds = stressSeconds)
+                                } else {
+                                    SelectedStressSection(
+                                        result = selectedStressRun,
+                                        isLatest = true,
+                                    )
+                                }
+
+                                if (stressHistory.size >= 2) {
+                                    StressTrendCard(
+                                        stressHistory = stressHistory,
+                                        selectedIndex = 0,
+                                    )
+                                }
                             }
                         }
                     }
@@ -449,8 +495,21 @@ private fun RunningBenchmarkCard(
     stressSeconds: Int,
 ) {
     val percent = (progress * 100f).roundToInt().coerceIn(0, 100)
-    val accent = if (mode == BenchMode.Stress) Apricot else Turquoise
-    val activeStageIdx = if (mode == BenchMode.Normal) detectActiveStageIndexV3(stage, progress) else -1
+    val accent = when (mode) {
+        BenchMode.Normal -> Turquoise
+        BenchMode.Modern -> IndigoModern
+        BenchMode.Stress -> Apricot
+    }
+    val accentTint = when (mode) {
+        BenchMode.Normal -> TurquoiseTint
+        BenchMode.Modern -> IndigoTint
+        BenchMode.Stress -> ApricotTint
+    }
+    val activeStageIdx = when (mode) {
+        BenchMode.Normal -> detectActiveStageIndexV3(stage, progress)
+        BenchMode.Modern -> detectActiveStageIndexModern(stage, progress)
+        BenchMode.Stress -> -1
+    }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -470,17 +529,21 @@ private fun RunningBenchmarkCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (mode == BenchMode.Stress) "STRES TESTİ" else "ÖLÇÜM SÜRÜYOR",
+                    text = when (mode) {
+                        BenchMode.Normal -> "ÖLÇÜM SÜRÜYOR"
+                        BenchMode.Modern -> "MODERN ÖLÇÜM"
+                        BenchMode.Stress -> "STRES TESTİ"
+                    },
                     color = accent,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.sp,
                 )
                 Text(
-                    text = if (mode == BenchMode.Stress) {
-                        "$stressSeconds sn · $threads çekirdek"
-                    } else {
-                        "~60 sn · $threads çekirdek"
+                    text = when (mode) {
+                        BenchMode.Normal -> "~60 sn · $threads çekirdek"
+                        BenchMode.Modern -> "~35 sn · $threads çekirdek"
+                        BenchMode.Stress -> "$stressSeconds sn · $threads çekirdek"
                     },
                     color = InkSecondary,
                     fontSize = 11.sp,
@@ -529,7 +592,12 @@ private fun RunningBenchmarkCard(
                 }
             }
 
-            if (mode == BenchMode.Normal) {
+            val stageSpecs = when (mode) {
+                BenchMode.Normal -> WorkloadsV3
+                BenchMode.Modern -> WorkloadsModern
+                BenchMode.Stress -> null
+            }
+            if (stageSpecs != null) {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -538,9 +606,11 @@ private fun RunningBenchmarkCard(
                         for (idx in 0..2) {
                             WorkloadStageChip(
                                 modifier = Modifier.weight(1f),
-                                title = WorkloadsV3[idx].title,
-                                isDone = idx < activeStageIdx,
+                                title = stageSpecs[idx].title,
+                                isDone = activeStageIdx >= 0 && idx < activeStageIdx,
                                 isCurrent = idx == activeStageIdx,
+                                currentAccent = accent,
+                                currentTint = accentTint,
                             )
                         }
                     }
@@ -551,9 +621,11 @@ private fun RunningBenchmarkCard(
                         for (idx in 3..5) {
                             WorkloadStageChip(
                                 modifier = Modifier.weight(1f),
-                                title = WorkloadsV3[idx].title,
-                                isDone = idx < activeStageIdx,
+                                title = stageSpecs[idx].title,
+                                isDone = activeStageIdx >= 0 && idx < activeStageIdx,
                                 isCurrent = idx == activeStageIdx,
+                                currentAccent = accent,
+                                currentTint = accentTint,
                             )
                         }
                     }
@@ -569,19 +641,21 @@ private fun WorkloadStageChip(
     title: String,
     isDone: Boolean,
     isCurrent: Boolean,
+    currentAccent: Color = Turquoise,
+    currentTint: Color = TurquoiseTint,
 ) {
     val borderColor = when {
-        isCurrent -> Turquoise
+        isCurrent -> currentAccent
         isDone -> Apricot.copy(alpha = 0.55f)
         else -> NavyBorder
     }
     val fillColor = when {
-        isCurrent -> TurquoiseTint
+        isCurrent -> currentTint
         isDone -> ApricotTint.copy(alpha = 0.7f)
         else -> NavyAbyss.copy(alpha = 0.55f)
     }
     val textColor = when {
-        isCurrent -> Turquoise
+        isCurrent -> currentAccent
         isDone -> Apricot
         else -> InkMuted
     }
@@ -713,13 +787,119 @@ private fun EmptyReadyCard(
 }
 
 @Composable
+private fun HardwareIsaStrip(
+    cpuFeatures: List<String>,
+) {
+    val featureText = remember(cpuFeatures) {
+        cpuFeatures
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString(" · ")
+            .ifEmpty { "Standart SIMD (NEON)" }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = NavySurface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, IndigoModern.copy(alpha = 0.30f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 13.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.5.dp)
+                        .clip(CircleShape)
+                        .background(IndigoModern),
+                )
+                Text(
+                    text = "Donanım hızlandırma",
+                    color = InkSecondary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+
+            Text(
+                text = featureText,
+                color = IndigoModern,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyModernReadyCard(
+    cpuFeatures: List<String>,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = NavySurface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, IndigoModern.copy(alpha = 0.28f)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            IdleCompassDial(modifier = Modifier.size(72.dp))
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = "Modern teste hazır",
+                    color = InkPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.2).sp,
+                )
+                val isaHint = if (cpuFeatures.any { it.isNotBlank() }) {
+                    "donanım ISA hızlandırmalı"
+                } else {
+                    "standart SIMD tabanlı"
+                }
+                Text(
+                    text = "Anlık tepe başarımı ve $isaHint 6 iş yükünü yaklaşık 35 saniyede ölçer.",
+                    color = InkSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SelectedRunSection(
     run: RunResult,
     isLatest: Boolean,
+    isModern: Boolean = false,
 ) {
-    var detailsExpanded by remember(run.time) { mutableStateOf(false) }
+    var detailsExpanded by remember(run.time, isModern) { mutableStateOf(false) }
 
-    val isLegacy = run.isLegacy()
+    val isLegacy = !isModern && run.isLegacy()
     val scaling = run.scaling
     val runThreads = run.threads.coerceAtLeast(1)
 
@@ -748,12 +928,18 @@ private fun SelectedRunSection(
         ) {
             Text(
                 text = when {
+                    isModern && isLatest -> "SON MODERN ÖLÇÜM"
+                    isModern -> "MODERN KAYIT"
                     isLegacy && isLatest -> "SON ESKİ PROFİL ÖLÇÜMÜ"
                     isLegacy -> "ESKİ PROFİL KAYDI"
                     isLatest -> "SON ÖLÇÜM"
                     else -> "KAYIT AYRINTISI"
                 },
-                color = if (isLatest && !isLegacy) Turquoise else Apricot,
+                color = when {
+                    isModern -> IndigoModern
+                    isLatest && !isLegacy -> Turquoise
+                    else -> Apricot
+                },
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp,
@@ -803,7 +989,7 @@ private fun SelectedRunSection(
         )
 
         if (detailsExpanded) {
-            WorkloadBreakdownCard(run = run)
+            WorkloadBreakdownCard(run = run, isModern = isModern)
 
             RunTraceDiagnosticsSection(
                 trace = run.trace,
@@ -963,8 +1149,12 @@ private fun RunSummaryCard(
 }
 
 @Composable
-private fun WorkloadBreakdownCard(run: RunResult) {
+private fun WorkloadBreakdownCard(
+    run: RunResult,
+    isModern: Boolean = false,
+) {
     val specs = when {
+        isModern -> WorkloadsModern
         run.isV3() -> WorkloadsV3
         run.isV2() -> WorkloadsV2
         else -> WorkloadsV1
@@ -1187,6 +1377,7 @@ private fun HistoryTrendCard(
     history: List<RunResult>,
     selectedIndex: Int,
     isLegacy: Boolean,
+    isModern: Boolean = false,
 ) {
     val maxPoints = 10
     val recentSlice = history.take(maxPoints)
@@ -1222,7 +1413,11 @@ private fun HistoryTrendCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (isLegacy) "Başarım Eğilimi (Eski profil)" else "Başarım Eğilimi",
+                    text = when {
+                        isModern -> "Başarım Eğilimi (Modern)"
+                        isLegacy -> "Başarım Eğilimi (Eski profil)"
+                        else -> "Başarım Eğilimi"
+                    },
                     color = InkPrimary,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
@@ -1362,19 +1557,27 @@ private fun BenchActionBar(
     selectedMode: BenchMode,
     stressSeconds: Int,
     hasNormalV2History: Boolean,
+    hasModernHistory: Boolean,
     hasStressHistory: Boolean,
     onStart: () -> Unit,
     onCancel: () -> Unit,
 ) {
     val startText = when {
         isBlocked && selectedMode == BenchMode.Stress -> "Stres Testi Engelli"
+        isBlocked && selectedMode == BenchMode.Modern -> "Modern Test Engelli"
         isBlocked -> "Ölçüm Engelli"
         selectedMode == BenchMode.Normal ->
             if (hasNormalV2History) "Yeni Ölçüm Başlat (~60 sn)" else "Testi Başlat (~60 sn)"
+        selectedMode == BenchMode.Modern ->
+            if (hasModernHistory) "Yeni Modern Test (~35 sn)" else "Modern Testi Başlat (~35 sn)"
         else ->
             if (hasStressHistory) "Yeni Stres Testi ($stressSeconds sn)" else "Stres Testini Başlat ($stressSeconds sn)"
     }
-    val startColor = if (selectedMode == BenchMode.Stress) Apricot else Turquoise
+    val startColor = when (selectedMode) {
+        BenchMode.Normal -> Turquoise
+        BenchMode.Modern -> IndigoModern
+        BenchMode.Stress -> Apricot
+    }
 
     Surface(
         color = NavyAbyss.copy(alpha = 0.96f),
@@ -1467,8 +1670,32 @@ private fun detectActiveStageIndexV3(stage: String, progress: Float): Int {
     }
 }
 
+private fun detectActiveStageIndexModern(stage: String, progress: Float): Int {
+    val lower = stage.lowercase(TrLocale)
+    return when {
+        lower.contains("soğuma") || lower.contains("soguma") -> -1
+        lower.contains("yapay") || lower.contains("zekâ") || lower.contains("zeka") -> 0
+        lower.contains("kripto") || lower.contains("aes") || lower.contains("sha") -> 1
+        lower.contains("veri") || lower.contains("metin") || lower.contains("crc") -> 2
+        lower.contains("ışın") || lower.contains("isin") || lower.contains("izleme") || lower.contains("hdr") -> 3
+        lower.contains("sıkıştırma") || lower.contains("sikistirma") || lower.contains("lz77") -> 4
+        lower.contains("bellek") || lower.contains("graf") || lower.contains("önbellek") -> 5
+        progress < 1f / 6f -> 0
+        progress < 2f / 6f -> 1
+        progress < 3f / 6f -> 2
+        progress < 4f / 6f -> 3
+        progress < 5f / 6f -> 4
+        else -> 5
+    }
+}
+
 @Composable
-private fun ArchivedResult(run: RunResult?, stress: StressResult?, onBack: () -> Unit) {
+private fun ArchivedResult(
+    run: RunResult?,
+    stress: StressResult?,
+    isModern: Boolean = false,
+    onBack: () -> Unit,
+) {
     BackHandler(onBack = onBack)
     Column(
         Modifier
@@ -1496,10 +1723,11 @@ private fun ArchivedResult(run: RunResult?, stress: StressResult?, onBack: () ->
             Text(
                 text = when {
                     stress != null -> "Stres · ${stress.seconds} sn"
+                    isModern && run != null -> "Modern ölçüm"
                     run?.isLegacy() == true -> "Eski profil"
                     else -> "Normal ölçüm"
                 },
-                color = InkSecondary,
+                color = if (isModern && run != null) IndigoModern else InkSecondary,
                 fontSize = 13.5.sp,
             )
         }
@@ -1511,7 +1739,7 @@ private fun ArchivedResult(run: RunResult?, stress: StressResult?, onBack: () ->
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (run != null) {
-                SelectedRunSection(run, isLatest = false)
+                SelectedRunSection(run = run, isLatest = false, isModern = isModern)
             } else if (stress != null) {
                 SelectedStressSection(stress, isLatest = false)
             }

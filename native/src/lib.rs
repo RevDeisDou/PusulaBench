@@ -14,6 +14,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 }
 #[cfg(target_os = "android")]
 mod memory;
+mod modern;
 mod workloads;
 
 use core::ffi::c_void;
@@ -25,7 +26,11 @@ const JNI_GET_DIRECT_BUFFER_CAPACITY: usize = 231;
 type GetDirectBufferAddressFn = unsafe extern "system" fn(*mut c_void, *mut c_void) -> *mut c_void;
 type GetDirectBufferCapacityFn = unsafe extern "system" fn(*mut c_void, *mut c_void) -> i64;
 
-unsafe fn direct_buffer_slice<'a>(env: *mut c_void, buf: *mut c_void) -> Option<&'a mut [u8]> {
+unsafe fn direct_buffer_slice<'a>(
+    env: *mut c_void,
+    buf: *mut c_void,
+    min_bytes: usize,
+) -> Option<&'a mut [u8]> {
     if env.is_null() || buf.is_null() {
         return None;
     }
@@ -39,7 +44,7 @@ unsafe fn direct_buffer_slice<'a>(env: *mut c_void, buf: *mut c_void) -> Option<
         core::mem::transmute(*vtable.add(JNI_GET_DIRECT_BUFFER_CAPACITY));
     let ptr = get_addr(env, buf).cast::<u8>();
     let cap = get_cap(env, buf);
-    if ptr.is_null() || cap < workloads::WORKSPACE_BYTES as i64 {
+    if ptr.is_null() || cap < min_bytes as i64 {
         return None;
     }
     Some(core::slice::from_raw_parts_mut(ptr, cap as usize))
@@ -54,6 +59,14 @@ pub extern "system" fn Java_dev_pusula_bench_Workloads_workspaceBytes(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_dev_pusula_bench_Workloads_modernWorkspaceBytes(
+    _: *mut c_void,
+    _: *mut c_void,
+) -> i32 {
+    modern::MODERN_WORKSPACE_BYTES as i32
+}
+
+#[no_mangle]
 pub extern "system" fn Java_dev_pusula_bench_Workloads_runBatch(
     env: *mut c_void,
     _: *mut c_void,
@@ -65,13 +78,41 @@ pub extern "system" fn Java_dev_pusula_bench_Workloads_runBatch(
     if iterations <= 0 {
         return 0;
     }
-    let Some(buf) = (unsafe { direct_buffer_slice(env, workspace) }) else {
+    let Some(buf) = (unsafe { direct_buffer_slice(env, workspace, workloads::WORKSPACE_BYTES) }) else {
         return 0;
     };
     let mut acc = 0u32;
     let mut s = seed as u32;
     for _ in 0..iterations {
         acc ^= workloads::run(kind, s, buf);
+        s = s.wrapping_add(1);
+    }
+    acc as i32
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_pusula_bench_Workloads_runModernBatch(
+    env: *mut c_void,
+    _: *mut c_void,
+    kind: i32,
+    seed: i32,
+    features: i32,
+    iterations: i32,
+    workspace: *mut c_void,
+) -> i32 {
+    if iterations <= 0 {
+        return 0;
+    }
+    let Some(buf) =
+        (unsafe { direct_buffer_slice(env, workspace, modern::MODERN_WORKSPACE_BYTES) })
+    else {
+        return 0;
+    };
+    let mut acc = 0u32;
+    let mut s = seed as u32;
+    let feat = features as u32;
+    for _ in 0..iterations {
+        acc ^= modern::run(kind, s, feat, buf);
         s = s.wrapping_add(1);
     }
     acc as i32

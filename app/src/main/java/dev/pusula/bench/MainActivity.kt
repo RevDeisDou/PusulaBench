@@ -29,8 +29,9 @@ class MainActivity : ComponentActivity() {
     private var progress by mutableStateOf<Float?>(null)
     private var stage by mutableStateOf("")
     private var history by mutableStateOf(emptyList<RunResult>())
-
+    private var modernHistory by mutableStateOf(emptyList<RunResult>())
     private var stressHistory by mutableStateOf(emptyList<StressResult>())
+    private var cpuFeatureSet by mutableStateOf(CpuFeatureSet(0, emptyList()))
     private var live by mutableStateOf<LiveSample?>(null)
     private var monitoring by mutableStateOf("Shizuku isteğe bağlı")
     private lateinit var monitor: Monitoring
@@ -81,10 +82,16 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         lifecycleScope.launch {
             val saved = withContext(Dispatchers.IO) {
-                History.read(this@MainActivity) to History.stress(this@MainActivity)
+                Triple(
+                    History.read(this@MainActivity),
+                    History.modern(this@MainActivity),
+                    History.stress(this@MainActivity),
+                )
             }
             history = saved.first
-            stressHistory = saved.second
+            modernHistory = saved.second
+            stressHistory = saved.third
+            cpuFeatureSet = withContext(Dispatchers.IO) { CpuFeatures.detect() }
         }
         monitor = Monitoring(this) { monitoring = it }
         val soc = DeviceInfo.socName()
@@ -94,7 +101,8 @@ class MainActivity : ComponentActivity() {
             BenchScreen(device, soc, threads, progress, stage, history,
                 onStart = { start(threads, it) }, onCancel = { job?.cancel() },
                 live = live, stressHistory = stressHistory, monitoring = monitoring,
-                onMonitoring = { if (progress == null) monitor.connect() }, readiness = readiness)
+                onMonitoring = { if (progress == null) monitor.connect() }, readiness = readiness,
+                modernHistory = modernHistory, cpuFeatures = cpuFeatureSet.labels)
         }
     }
 
@@ -140,7 +148,7 @@ class MainActivity : ComponentActivity() {
                 val update: (Float, String) -> Unit = { p, label ->
                     val now = SystemClock.elapsedRealtime()
                     if (p == 0f) { startTime = now; began.complete(now) }
-                    if (seconds == 0 && p == 0.5f) split = now - startTime
+                    if (seconds <= 0 && p == 0.5f) split = now - startTime
                     if (p == 1f) duration = now - startTime
                     if (BuildConfig.DEBUG && (p == 0f || p == 0.5f || p == 1f)) {
                         android.util.Log.i("PusulaPhase", "$seconds $p ${android.os.SystemClock.elapsedRealtime()} ${android.os.Process.getElapsedCpuTime()}")
@@ -148,19 +156,33 @@ class MainActivity : ComponentActivity() {
                     if ((thermal() ?: 0) >= 3) throw HeatLimit()
                     runOnUiThread { if (owner.isActive) { progress = p; stage = label } }
                 }
-                if (seconds == 0) {
-                    val result = withContext(Dispatchers.Default) { engine.run({ temperature() }, update) }
-                    val trace = finish()
-                    val traced = result.copy(trace = trace, power = withContext(Dispatchers.IO) { power.finish() })
-                    history = withContext(NonCancellable + Dispatchers.IO) { History.save(this@MainActivity, traced) }
-                } else {
-                    val result = withContext(Dispatchers.Default) {
-                        engine.stress(seconds, { temperature() }, { thermal() }, update)
+                when {
+                    seconds == 0 -> {
+                        val result = withContext(Dispatchers.Default) { engine.run({ temperature() }, update) }
+                        val trace = finish()
+                        val traced = result.copy(trace = trace, power = withContext(Dispatchers.IO) { power.finish() })
+                        history = withContext(NonCancellable + Dispatchers.IO) { History.save(this@MainActivity, traced) }
                     }
-                    val trace = finish()
-                    val traced = result.copy(trace = trace, power = withContext(Dispatchers.IO) { power.finish() })
-                    stressHistory = withContext(NonCancellable + Dispatchers.IO) {
-                        History.saveStress(this@MainActivity, traced)
+                    seconds < 0 -> {
+                        val features = cpuFeatureSet.mask
+                        val result = withContext(Dispatchers.Default) {
+                            engine.runModern(features, { temperature() }, update)
+                        }
+                        val trace = finish()
+                        val traced = result.copy(trace = trace, power = withContext(Dispatchers.IO) { power.finish() })
+                        modernHistory = withContext(NonCancellable + Dispatchers.IO) {
+                            History.saveModern(this@MainActivity, traced)
+                        }
+                    }
+                    else -> {
+                        val result = withContext(Dispatchers.Default) {
+                            engine.stress(seconds, { temperature() }, { thermal() }, update)
+                        }
+                        val trace = finish()
+                        val traced = result.copy(trace = trace, power = withContext(Dispatchers.IO) { power.finish() })
+                        stressHistory = withContext(NonCancellable + Dispatchers.IO) {
+                            History.saveStress(this@MainActivity, traced)
+                        }
                     }
                 }
                 stage = ""
