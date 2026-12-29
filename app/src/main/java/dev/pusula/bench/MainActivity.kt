@@ -87,11 +87,8 @@ class MainActivity : ComponentActivity() {
             stressHistory = saved.second
         }
         monitor = Monitoring(this) { monitoring = it }
-        val soc = if (Build.VERSION.SDK_INT >= 31 && Build.SOC_MODEL != Build.UNKNOWN)
-            listOf(Build.SOC_MANUFACTURER, Build.SOC_MODEL).filter { it != Build.UNKNOWN }.joinToString(" ")
-        else Build.HARDWARE
-        val device = if (Build.MODEL.startsWith(Build.MANUFACTURER, true)) Build.MODEL
-            else "${Build.MANUFACTURER} ${Build.MODEL}"
+        val soc = DeviceInfo.socName()
+        val device = DeviceInfo.deviceName()
         val threads = cpuCount()
         setContent {
             BenchScreen(device, soc, threads, progress, stage, history,

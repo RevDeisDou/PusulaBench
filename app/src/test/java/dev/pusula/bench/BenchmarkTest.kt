@@ -17,7 +17,14 @@ class BenchmarkTest {
     fun rejectInvalid() { RunResult(42, 4, rates, listOf(0.0, 1.0, 2.0), null, null) }
 
     @Test fun nativeAndCancel() = runBlocking {
-        for (kind in 0..4) assertNotEquals(Workloads.run(kind, 42), Workloads.run(kind, 43))
+        val ws = Workloads.allocateWorkspace()
+        for (kind in 0..5) {
+            val a = Workloads.run(kind, 42, ws)
+            assertNotEquals(0, a)
+            assertEquals(a, Workloads.run(kind, 42, ws))
+            assertNotEquals(a, Workloads.run(kind, 43, ws))
+        }
+        assertNotEquals(Workloads.probe(42, 5000), Workloads.probe(43, 5000))
         val started = CompletableDeferred<Unit>()
         val job = launch(Dispatchers.Default) {
             Benchmark(2).run({ null }) { _, _ -> started.complete(Unit) }

@@ -1,6 +1,7 @@
 package dev.pusula.bench
 
 import androidx.annotation.Keep
+import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -15,8 +16,13 @@ import kotlinx.coroutines.isActive
 @Keep
 internal object Workloads {
     init { System.loadLibrary("pusula_cpu") }
+    external fun workspaceBytes(): Int
     external fun pin(cpu: Int): Int
-    external fun run(kind: Int, seed: Int): Int
+    external fun probe(seed: Int, rounds: Int): Int
+    external fun runBatch(kind: Int, seed: Int, iterations: Int, workspace: ByteBuffer): Int
+
+    fun allocateWorkspace(): ByteBuffer = ByteBuffer.allocateDirect(workspaceBytes())
+    fun run(kind: Int, seed: Int, workspace: ByteBuffer): Int = runBatch(kind, seed, 1, workspace)
 }
 
 data class RunResult(
@@ -29,16 +35,18 @@ data class RunResult(
     init { require(single.size == multi.size) }
     private val singleRate = geometricMean(single)
     private val multiRate = geometricMean(multi)
-    val singleScore = points(singleRate)
-    val multiScore = points(multiRate)
+    val singleScore = points(singleRate, single.size)
+    val multiScore = points(multiRate, multi.size)
     val scaling = multiRate / singleRate
     val singleShare = singleRate / (singleRate + multiRate)
 
-    // Convert only at the display boundary. Both profiles retain the original rates.
-    private fun points(rate: Double) = (rate / 50.0).roundToInt().coerceAtLeast(1)
+    // Preserve legacy V1/V2 scoring (rate / 50) while calibrating V3's larger work units cleanly.
+    private fun points(rate: Double, workloads: Int): Int =
+        if (workloads == 6) (rate * 2.0).roundToInt().coerceAtLeast(1)
+        else (rate / 50.0).roundToInt().coerceAtLeast(1)
 
     private fun geometricMean(rates: List<Double>): Double {
-        require(rates.size in listOf(3, 5) && rates.all { it.isFinite() && it > 0.0 })
+        require(rates.size in listOf(3, 5, 6) && rates.all { it.isFinite() && it > 0.0 })
         return exp(rates.map { ln(it) }.average())
     }
 }
@@ -61,6 +69,7 @@ internal class Benchmark(private val threads: Int) {
 
     private class Workers(val size: Int, val ctx: kotlin.coroutines.CoroutineContext) {
         val pool = Executors.newFixedThreadPool(size)
+        val workspaces = List(size) { Workloads.allocateWorkspace() }
 
         fun measure(kind: Int, millis: Long): Double {
             ctx.ensureActive()
@@ -68,24 +77,28 @@ internal class Benchmark(private val threads: Int) {
             val go = CountDownLatch(1)
             val end = AtomicLong()
             val tasks = List(size) { worker ->
-                pool.submit<Int> {
+                pool.submit<Double> {
+                    val ws = workspaces[worker]
                     ready.countDown()
                     go.await()
                     val deadline = end.get()
+                    val startNs = System.nanoTime()
                     var count = 0
-                    while (ctx.isActive && !Thread.currentThread().isInterrupted && System.nanoTime() < deadline) {
-                        Workloads.run(kind, worker * 1_000_003 + count)
-                        if (System.nanoTime() <= deadline) count++
+                    while (ctx.isActive && !Thread.currentThread().isInterrupted) {
+                        Workloads.runBatch(kind, worker * 1_000_003 + count, 1, ws)
+                        count++
+                        if (System.nanoTime() >= deadline) break
                     }
-                    count
+                    val elapsedNs = (System.nanoTime() - startNs).coerceAtLeast(1L)
+                    if (count <= 0) 0.0 else count * 1_000_000_000.0 / elapsedNs
                 }
             }
             check(ready.await(5, TimeUnit.SECONDS))
             end.set(System.nanoTime() + millis * 1_000_000L)
             go.countDown()
-            val count = tasks.sumOf { it.get(5, TimeUnit.SECONDS) }
+            val rate = tasks.sumOf { it.get(15, TimeUnit.SECONDS) }
             ctx.ensureActive()
-            return count * 1000.0 / millis
+            return rate.coerceAtLeast(1e-6)
         }
     }
 
@@ -95,10 +108,11 @@ internal class Benchmark(private val threads: Int) {
     ): RunResult {
         val ctx = currentCoroutineContext()
         ctx.ensureActive()
-        val names = listOf("Tamsayı", "Matris", "Görüntü", "Sıkıştırma", "Fizik")
+        val names = listOf("Tamsayı", "Matris", "Görüntü", "Sıkıştırma", "Fizik", "Kripto & Bellek")
+        val checkWs = Workloads.allocateWorkspace()
         for (kind in names.indices) {
-            val first = Workloads.run(kind, 42)
-            check(first == Workloads.run(kind, 42) && first != Workloads.run(kind, 43))
+            val first = Workloads.run(kind, 42, checkWs)
+            check(first != 0 && first == Workloads.run(kind, 42, checkWs) && first != Workloads.run(kind, 43, checkWs))
         }
         val startTemp = temperature()
         var core: Int? = null
@@ -107,10 +121,9 @@ internal class Benchmark(private val threads: Int) {
             val workers = Workers(size, ctx)
             try {
                 if (single) {
-                    val candidates = fastestCores()
                     core = workers.pool.submit<Int?> {
-                        candidates.firstOrNull { Workloads.pin(it) == it }
-                    }.get(5, TimeUnit.SECONDS)
+                        selectAndPinFastestCore(threads)
+                    }.get(10, TimeUnit.SECONDS)
                 }
                 val name = if (single) "Tek çekirdek" else "Çok çekirdek"
                 return names.mapIndexed { kind, workload ->
@@ -120,7 +133,7 @@ internal class Benchmark(private val threads: Int) {
                         return workers.measure(kind, duration)
                     }
                     sample(500, "Isınma")
-                    List(5) { sample(1100, "${it+1}/5") }.sorted()[2]
+                    List(5) { sample(900, "${it + 1}/5") }.sorted()[2]
                 }
             } finally {
                 workers.pool.shutdownNow()
@@ -133,8 +146,12 @@ internal class Benchmark(private val threads: Int) {
         return RunResult(System.currentTimeMillis(), threads, single, multi, startTemp, temperature(), core)
     }
 
-    suspend fun stress(seconds: Int, temperature: () -> Double?, thermal: () -> Int?,
-                       onProgress: (Float, String) -> Unit): StressResult {
+    suspend fun stress(
+        seconds: Int,
+        temperature: () -> Double?,
+        thermal: () -> Int?,
+        onProgress: (Float, String) -> Unit
+    ): StressResult {
         require(seconds in listOf(30, 60, 180))
         val start = temperature()
         var peak: Int? = null
@@ -147,7 +164,7 @@ internal class Benchmark(private val threads: Int) {
         try {
             val rates = List(seconds) { i ->
                 checkHeat()
-                onProgress(i.toFloat()/seconds, "Stres · Matris · $i / $seconds sn")
+                onProgress(i.toFloat() / seconds, "Stres · Matris · $i / $seconds sn")
                 workers.measure(1, 1000)
             }
             checkHeat()
@@ -171,5 +188,38 @@ internal fun fastestCores(): List<Int> {
     }
     val scores = rank("cpu_capacity").ifEmpty { rank("cpufreq/cpuinfo_max_freq") }
     val top = scores.maxOfOrNull { it.second } ?: return emptyList()
+    val distinctValues = scores.map { it.second }.toSet().size
+    // If all cores report the exact same sysfs value on a big.LITTLE phone, treat as inconclusive.
+    if (scores.size > 1 && distinctValues == 1) return emptyList()
     return scores.filter { it.second == top }.map { it.first }
+}
+
+/**
+ * Pins the current worker thread to the fastest available CPU core.
+ * Uses sysfs capacity/max_freq when readable and informative; otherwise actively
+ * benchmarks each core briefly (~2-5 ms per core) so SELinux-restricted ROMs still
+ * target the true prime/big core instead of drifting onto an efficiency core.
+ */
+internal fun selectAndPinFastestCore(cpuCount: Int): Int? {
+    val sysfsCandidates = fastestCores()
+    if (sysfsCandidates.isNotEmpty()) {
+        sysfsCandidates.firstOrNull { Workloads.pin(it) == it }?.let { return it }
+    }
+
+    val limit = cpuCount.coerceIn(1, 64)
+    var bestCpu: Int? = null
+    var bestNanos = Long.MAX_VALUE
+    for (cpu in 0 until limit) {
+        if (Workloads.pin(cpu) != cpu) continue
+        // Short warmup to ramp the core before timing.
+        Workloads.probe(cpu, 25_000)
+        val t0 = System.nanoTime()
+        Workloads.probe(cpu + 100, 150_000)
+        val elapsed = System.nanoTime() - t0
+        if (elapsed > 0 && elapsed < bestNanos) {
+            bestNanos = elapsed
+            bestCpu = cpu
+        }
+    }
+    return bestCpu?.takeIf { Workloads.pin(it) == it }
 }

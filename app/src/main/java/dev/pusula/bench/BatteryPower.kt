@@ -8,7 +8,7 @@ import android.os.BatteryManager
 // One instance per benchmark. The normal and stress runners share the same
 // sampling clock. A plugged-in battery cannot measure whole-device demand.
 internal class BatteryPower(private val context: Context, initiallyPlugged: Boolean?) {
-    private val battery = context.getSystemService(BatteryManager::class.java)
+    private val battery: BatteryManager? = context.getSystemService(BatteryManager::class.java)
     private val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
     private val meter = PowerMeter()
 
@@ -27,9 +27,9 @@ internal class BatteryPower(private val context: Context, initiallyPlugged: Bool
     fun sample(): PowerStats? {
         val intent = state()
         val current = runCatching {
-            battery.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+            battery?.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
         }.getOrNull()?.takeIf { it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong() }?.toInt()
-        val voltage = intent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)
+        val voltage = intent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)?.takeIf { it > 0 }
         return meter.add(current, voltage, plugged(intent))
     }
 

@@ -1,30 +1,29 @@
-# Pusula Bench 0.5.1-beta
+# Pusula Bench 0.6.0-beta
 
 Android 6.0 ve üzeri için çevrimdışı CPU ölçümü. Kotlin ve Compose arayüzü JNI üzerinden Rust iş yüklerini çalıştırır. Uygulama arka plana geçerse test iptal edilir. Android 10 ve sonrasında sistem ciddi veya daha yüksek termal durum bildirirse ölçüm sonlandırılır. Her modun son 50 tamamlanmış sonucu yerelde saklanır.
 
-> **Not:** Bu sürüm erken beta (`v0.5.1-beta`) aşamasındadır ve şu ana kadar fiziksel olarak Xiaomi 17 (Android 16) üzerinde doğrulanmıştır. Android 6.0 (API 23) desteği eklenmiştir (Android 6’da Shizuku devre dışıdır, çekirdek sayaçları doğrudan okunur). MediaTek, Exynos ve eski Android sürümlerinde davranış farklılık gösterebilir.
+> **Not:** Bu sürüm erken beta (`v0.6.0-beta`) aşamasındadır. V0.6 ile **Pusula CPU v3** motoru gelmiştir: 1 baytlık `memset` darboğazı kaldırılmış, iş yükleri L2/L3/RAM kullanan 4 MiB çalışma tamponuna taşınmış, 6. iş yükü (**Kripto & Bellek**) eklenmiş, `/sys` kapalı cihazlarda aktif çekirdek kalibrasyonu ve OPPO/Realme `mA` + 2S pil gücü desteği eklenmiştir.
 
-## V0.5 pil gücü
+## V0.6 pil gücü ve cihaz bilgisi
 
-Normal ve stres testlerinde saniyede bir Android BatteryManager akımı (µA) ile son bildirilen pil gerilimi (mV) okunur. Akımın mutlak değeriyle gerilimin çarpımı 1.000.000.000’a bölünür. Ortalama, geçerli örneklerin aritmetik ortalamasıdır. Tepe, gözlenen en yüksek örnektir. Bu değerler ekran, işlemci ve diğer bileşenler dahil tüm cihazın pilden çektiği tahmini gücü gösterir. Sensörün yenilenme sıklığı nedeniyle kısa sıçramalar yakalanmayabilir.
-
-Harici güç bağlantısı saptanırsa oturum için güç sonucu üretilmez. Desteklenmeyen ölçümler ve olağandışı birimler atlanır. Örnek doğrulama aralığı 10.000–10.000.000 µA ve 2.500–5.000 mV olarak seçilmiştir. Bu aralığın dışındaki cihazlarda sonuç eksik kalabilir. Puanlar güç tüketiminden bağımsızdır. Yeni kayıtlar iki güç değerini içerir, önceki kayıtlara geriye dönük veri eklenmez.
+Normal ve stres testlerinde saniyede bir Android `BatteryManager` akımı ile son bildirilen pil gerilimi (mV) okunur. Standart **µA** (`10.000–15.000.000 µA`) ve OPPO/Realme/OnePlus gibi üreticilerin bildirdiği **mA** (`50–9.999 mA`) akımları oturum başına otomatik algılanıp kilitlenir; tek hücreli (1S) ve çift hücreli (2S, `2.500–9.500 mV`) pil gerilimleri desteklenir. Harici güç bağlantısı saptanırsa oturum için güç sonucu üretilmez. Android 6–11 cihazlarda işlemci adı için sistem özellikleri (`ro.board.platform`, `ro.mediatek.platform`, `ro.hardware.chipname`) ve `/proc/cpuinfo` yedeği kullanılır.
 
 ## Geçmiş ve puanlar
 
 Ana ekranın sağ üstündeki Geçmiş düğmesi tüm kayıtları en yeniden en eskiye sıralar. Normal, Eski profil veya Stres filtresini seçin ve ayrıntılarını görmek için kayda dokunun. Eski kayıtlar da yeni ölçekte gösterilir. Örneğin 50.000 puan artık 1.000 olarak görünür. Oranlar yuvarlanmamış ölçümlerden hesaplanır. İş/s, frekans ve stres yüzdeleri değişmez.
 
-## Pusula CPU v2 • yaklaşık 60 saniye
+## Pusula CPU v3 • yaklaşık 60 saniye
 
-Önce tek iş parçacığında, ardından Android'in uygulamaya bildirdiği işlemci sayısı kadar iş parçacığında aynı beş iş yükü çalışır. ARM64 cihazlarda tek iş parçacığı için en yüksek cpu_capacity değerine sahip çekirdeklerden biri hedeflenir. Kapasite okunamazsa en yüksek cpuinfo_max_freq kullanılır. Sistem izin vermezse çekirdeği Android seçer. Çok çekirdekli test için ayrı bir iş parçacığı havuzu kullanılır. Frekans veya güç ayarı değiştirilmez.
+Önce tek çekirdekte, ardından Android’in uygulamaya bildirdiği çekirdek sayısı kadar iş parçacığında aynı altı iş yükü çalışır. Her çalışan iş parçacığı kendi 4 MiB doğrudan bellek tamponunu yeniden kullanır. Tek çekirdek için önce `cpu_capacity` / `cpuinfo_max_freq` okunur; erişim kapalı veya çekirdekler ayırt edilemiyorsa her çekirdekte kısa aktif kalibrasyon koşularak en hızlı çekirdek belirlenir ve sabitlenir.
 
-1. 4096 adet 32 bit işaretsiz tamsayıyı Shell sort ile sıralama
-2. 64 × 64 FP32 matrislerde üç tur çarpma
-3. 128 × 128 görüntüde iki tur bulanıklaştırma ve Sobel kenar algılama
-4. 8 KiB veriyi iki kez LZ77/LZSS ile sıkıştırma, açma ve doğrulama
-5. 96 cismin üç boyutlu etkileşim ve çarpışmalarını 10 adım boyunca hesaplama
+1. 1 MiB (`262.144 × u32`) Introsort sıralama + 4.096 ikili arama
+2. 256 × 256 FP32 bloklu (4×4 NEON dostu) matris çarpımı
+3. 1024 × 1024 (1 MP) gri görüntüde Gaussian bulanıklaştırma ve Sobel kenar algılama
+4. 256 KiB yapısal veride LZ77/LZSS sıkıştırma, açma ve doğrulama
+5. 256 cismin 3B etkileşim ve çarpışmalarını 16 adımda hesaplama
+6. 512 KiB ChaCha20 + SHA-256 ve 2 MiB rastgele L3/RAM işaretçi gezisi
 
-Her aşamada 500 ms ısınma ve 1100 ms süren beş ölçüm vardır. Ortak sürede tamamlanan iş sayısı saniyeye çevrilir. Her iş yükünün ortanca hızı alınır. Beş hızın geometrik ortalaması 50’ye bölünür ve en yakın tamsayıya yuvarlanır. En küçük gösterilen puan 1’dir. V1 geçmişi üç iş yüküyle saklanır. Puanları yalnız aynı profil sürümü içinde karşılaştırın. Geekbench ölçeğine çevrilmez.
+Her aşamada 500 ms ısınma ve 900 ms’lik beş ölçüm alınır; her çalışanın tamamladığı iş sayısı gerçek geçen nanosaniyeye bölünür ve beş turun ortancası alınır. Altı hızın geometrik ortalamasından CPU v3 puanı üretilir. Önceki V1 (3 test) ve V2 (5 test) kayıtları Eski profil altında kendi ölçekleriyle korunur.
 
 ## Stres testi
 

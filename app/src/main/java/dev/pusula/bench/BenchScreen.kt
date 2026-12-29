@@ -97,14 +97,14 @@ fun BenchScreen(
     val selectedMode = if (selectedModeOrdinal == BenchMode.Stress.ordinal) BenchMode.Stress else BenchMode.Normal
     var stressSeconds by rememberSaveable { mutableIntStateOf(60) }
 
-    // Separate current (5 workloads) and legacy (3 workloads) profiles
-    val v2History = remember(history) { history.filter { it.isV2() } }
-    val v1History = remember(history) { history.filter { it.isV1() } }
+    // Separate current (6 workloads, CPU v3) and legacy (3/5 workloads) profiles
+    val currentHistory = remember(history) { history.filter { it.isV3() } }
+    val legacyHistory = remember(history) { history.filter { it.isLegacy() } }
 
-    val latestV2Time = v2History.firstOrNull()?.time
-    var normalHistoryVersion by remember(v2History.size, latestV2Time) { mutableIntStateOf(0) }
-    val viewingLegacyV1 = v1History.isNotEmpty() && normalHistoryVersion == 1
-    val activeNormalHistory = if (viewingLegacyV1) v1History else v2History
+    val latestCurrentTime = currentHistory.firstOrNull()?.time
+    var normalHistoryVersion by remember(currentHistory.size, latestCurrentTime) { mutableIntStateOf(0) }
+    val viewingLegacy = legacyHistory.isNotEmpty() && normalHistoryVersion == 1
+    val activeNormalHistory = if (viewingLegacy) legacyHistory else currentHistory
     val selectedNormalRun = activeNormalHistory.firstOrNull()
     val selectedStressRun = stressHistory.firstOrNull()
     var browsing by rememberSaveable { mutableStateOf(false) }
@@ -161,7 +161,7 @@ fun BenchScreen(
                     isBlocked = isBlocked,
                     selectedMode = selectedMode,
                     stressSeconds = stressSeconds,
-                    hasNormalV2History = v2History.isNotEmpty(),
+                    hasNormalV2History = currentHistory.isNotEmpty(),
                     hasStressHistory = stressHistory.isNotEmpty(),
                     onStart = {
                         if (selectedMode == BenchMode.Normal) {
@@ -263,11 +263,11 @@ fun BenchScreen(
                         }
 
                         if (selectedMode == BenchMode.Normal) {
-                            if (v1History.isNotEmpty()) {
+                            if (legacyHistory.isNotEmpty()) {
                                 NormalVersionSwitcher(
-                                    viewingLegacyV1 = viewingLegacyV1,
-                                    v2Count = v2History.size,
-                                    v1Count = v1History.size,
+                                    viewingLegacy = viewingLegacy,
+                                    currentCount = currentHistory.size,
+                                    legacyCount = legacyHistory.size,
                                     onSelectLegacy = { isLegacy ->
                                         normalHistoryVersion = if (isLegacy) 1 else 0
                                     },
@@ -275,7 +275,7 @@ fun BenchScreen(
                             }
 
                             if (selectedNormalRun == null) {
-                                EmptyReadyCard(legacyV1Count = v1History.size)
+                                EmptyReadyCard(legacyCount = legacyHistory.size)
                             } else {
                                 SelectedRunSection(
                                     run = selectedNormalRun,
@@ -287,7 +287,7 @@ fun BenchScreen(
                                 HistoryTrendCard(
                                     history = activeNormalHistory,
                                     selectedIndex = 0,
-                                    isLegacyV1 = viewingLegacyV1,
+                                    isLegacy = viewingLegacy,
                                 )
                             }
                         } else {
@@ -450,7 +450,7 @@ private fun RunningBenchmarkCard(
 ) {
     val percent = (progress * 100f).roundToInt().coerceIn(0, 100)
     val accent = if (mode == BenchMode.Stress) Apricot else Turquoise
-    val activeStageIdx = if (mode == BenchMode.Normal) detectActiveStageIndexV2(stage, progress) else -1
+    val activeStageIdx = if (mode == BenchMode.Normal) detectActiveStageIndexV3(stage, progress) else -1
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -538,7 +538,7 @@ private fun RunningBenchmarkCard(
                         for (idx in 0..2) {
                             WorkloadStageChip(
                                 modifier = Modifier.weight(1f),
-                                title = WorkloadsV2[idx].title,
+                                title = WorkloadsV3[idx].title,
                                 isDone = idx < activeStageIdx,
                                 isCurrent = idx == activeStageIdx,
                             )
@@ -548,10 +548,10 @@ private fun RunningBenchmarkCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        for (idx in 3..4) {
+                        for (idx in 3..5) {
                             WorkloadStageChip(
                                 modifier = Modifier.weight(1f),
-                                title = WorkloadsV2[idx].title,
+                                title = WorkloadsV3[idx].title,
                                 isDone = idx < activeStageIdx,
                                 isCurrent = idx == activeStageIdx,
                             )
@@ -606,9 +606,9 @@ private fun WorkloadStageChip(
 
 @Composable
 private fun NormalVersionSwitcher(
-    viewingLegacyV1: Boolean,
-    v2Count: Int,
-    v1Count: Int,
+    viewingLegacy: Boolean,
+    currentCount: Int,
+    legacyCount: Int,
     onSelectLegacy: (Boolean) -> Unit,
 ) {
     Row(
@@ -622,16 +622,16 @@ private fun NormalVersionSwitcher(
     ) {
         VersionPill(
             modifier = Modifier.weight(1f),
-            label = "Güncel ($v2Count)",
-            selected = !viewingLegacyV1,
+            label = "Güncel ($currentCount)",
+            selected = !viewingLegacy,
             accent = Turquoise,
             accentTint = TurquoiseTint,
             onClick = { onSelectLegacy(false) },
         )
         VersionPill(
             modifier = Modifier.weight(1f),
-            label = "Eski profil ($v1Count)",
-            selected = viewingLegacyV1,
+            label = "Eski profil ($legacyCount)",
+            selected = viewingLegacy,
             accent = Apricot,
             accentTint = ApricotTint,
             onClick = { onSelectLegacy(true) },
@@ -671,7 +671,7 @@ private fun VersionPill(
 
 @Composable
 private fun EmptyReadyCard(
-    legacyV1Count: Int,
+    legacyCount: Int,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -700,8 +700,8 @@ private fun EmptyReadyCard(
                     letterSpacing = (-0.2).sp,
                 )
                 Text(
-                    text = "Tek ve çok çekirdek başarımını 5 farklı testle yaklaşık 60 saniyede ölçer." +
-                        if (legacyV1Count > 0) " Eski profil kayıtları ayrı sekmede korunur." else "",
+                    text = "Tek ve çok çekirdek başarımını 6 farklı testle yaklaşık 60 saniyede ölçer." +
+                        if (legacyCount > 0) " Eski profil kayıtları ayrı sekmede korunur." else "",
                     color = InkSecondary,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
@@ -719,7 +719,7 @@ private fun SelectedRunSection(
 ) {
     var detailsExpanded by remember(run.time) { mutableStateOf(false) }
 
-    val isLegacy = run.isV1()
+    val isLegacy = run.isLegacy()
     val scaling = run.scaling
     val runThreads = run.threads.coerceAtLeast(1)
 
@@ -732,7 +732,7 @@ private fun SelectedRunSection(
                 border = BorderStroke(1.dp, Apricot.copy(alpha = 0.45f)),
             ) {
                 Text(
-                    text = "Eski profil kaydı (3 test). Güncel sonuçlarla doğrudan karşılaştırılmaz.",
+                    text = "Eski profil kaydı (${run.single.size} test). Güncel sonuçlarla doğrudan karşılaştırılmaz.",
                     color = InkPrimary,
                     fontSize = 12.sp,
                     lineHeight = 16.5.sp,
@@ -964,7 +964,11 @@ private fun RunSummaryCard(
 
 @Composable
 private fun WorkloadBreakdownCard(run: RunResult) {
-    val specs = if (run.isV1()) WorkloadsV1 else WorkloadsV2
+    val specs = when {
+        run.isV3() -> WorkloadsV3
+        run.isV2() -> WorkloadsV2
+        else -> WorkloadsV1
+    }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -1182,7 +1186,7 @@ private fun WorkloadRateLabel(
 private fun HistoryTrendCard(
     history: List<RunResult>,
     selectedIndex: Int,
-    isLegacyV1: Boolean,
+    isLegacy: Boolean,
 ) {
     val maxPoints = 10
     val recentSlice = history.take(maxPoints)
@@ -1218,7 +1222,7 @@ private fun HistoryTrendCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (isLegacyV1) "Başarım Eğilimi (Eski profil)" else "Başarım Eğilimi",
+                    text = if (isLegacy) "Başarım Eğilimi (Eski profil)" else "Başarım Eğilimi",
                     color = InkPrimary,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
@@ -1445,7 +1449,7 @@ private fun BenchActionBar(
     }
 }
 
-private fun detectActiveStageIndexV2(stage: String, progress: Float): Int {
+private fun detectActiveStageIndexV3(stage: String, progress: Float): Int {
     val lower = stage.lowercase(TrLocale)
     return when {
         lower.contains("tamsayı") || lower.contains("tamsayi") || lower.contains("int") -> 0
@@ -1453,11 +1457,13 @@ private fun detectActiveStageIndexV2(stage: String, progress: Float): Int {
         lower.contains("görüntü") || lower.contains("goruntu") || lower.contains("image") -> 2
         lower.contains("sıkıştırma") || lower.contains("sikistirma") || lower.contains("compress") -> 3
         lower.contains("fizik") || lower.contains("physics") -> 4
-        progress < 0.20f -> 0
-        progress < 0.40f -> 1
-        progress < 0.60f -> 2
-        progress < 0.80f -> 3
-        else -> 4
+        lower.contains("kripto") || lower.contains("bellek") || lower.contains("crypto") -> 5
+        progress < 1f / 6f -> 0
+        progress < 2f / 6f -> 1
+        progress < 3f / 6f -> 2
+        progress < 4f / 6f -> 3
+        progress < 5f / 6f -> 4
+        else -> 5
     }
 }
 
@@ -1490,7 +1496,7 @@ private fun ArchivedResult(run: RunResult?, stress: StressResult?, onBack: () ->
             Text(
                 text = when {
                     stress != null -> "Stres · ${stress.seconds} sn"
-                    run?.isV1() == true -> "Eski profil"
+                    run?.isLegacy() == true -> "Eski profil"
                     else -> "Normal ölçüm"
                 },
                 color = InkSecondary,

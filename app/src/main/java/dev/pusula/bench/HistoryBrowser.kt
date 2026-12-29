@@ -85,8 +85,8 @@ internal fun historyRows(
             history.forEachIndexed { index, run ->
                 val match = when (selectedFilter) {
                     HistoryFilter.All -> true
-                    HistoryFilter.CpuV2 -> run.isV2()
-                    HistoryFilter.CpuV1 -> run.isV1()
+                    HistoryFilter.CpuV2 -> run.isV3()
+                    HistoryFilter.CpuV1 -> run.isLegacy()
                     HistoryFilter.Stress -> false
                 }
                 if (match) add(HistoryEntry.Normal("n_${run.time}_$index", run))
@@ -115,13 +115,13 @@ internal fun HistoryBrowser(
     val scope = rememberCoroutineScope()
 
     val counts = remember(history, stressHistory) {
-        val v2 = history.count { it.isV2() }
-        val v1 = history.count { it.isV1() }
+        val current = history.count { it.isV3() }
+        val legacy = history.count { it.isLegacy() }
         val stress = stressHistory.size
         mapOf(
             HistoryFilter.All to (history.size + stress),
-            HistoryFilter.CpuV2 to v2,
-            HistoryFilter.CpuV1 to v1,
+            HistoryFilter.CpuV2 to current,
+            HistoryFilter.CpuV1 to legacy,
             HistoryFilter.Stress to stress,
         )
     }
@@ -335,9 +335,9 @@ private fun NormalHistoryRow(
     run: RunResult,
     onClick: () -> Unit,
 ) {
-    val isV2 = run.isV2()
-    val accent = if (isV2) Turquoise else Apricot
-    val badgeBg = if (isV2) TurquoiseTint else ApricotTint
+    val isCurrent = run.isV3()
+    val accent = if (isCurrent) Turquoise else Apricot
+    val badgeBg = if (isCurrent) TurquoiseTint else ApricotTint
     val tempSummary = formatRowTemp(run.startTemp, run.endTemp)
     val shape = RoundedCornerShape(15.dp)
 
@@ -384,7 +384,7 @@ private fun NormalHistoryRow(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     MiniBadge(
-                        text = if (isV2) "Normal" else "Eski profil",
+                        text = if (isCurrent) "Normal" else "Eski profil",
                         color = accent,
                         bg = badgeBg,
                     )

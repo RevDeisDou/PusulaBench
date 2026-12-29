@@ -97,6 +97,15 @@ internal data class WorkloadSpec(
     val detail: String,
 )
 
+internal val WorkloadsV3 = listOf(
+    WorkloadSpec("Tamsayı", "1 MB Introsort ve ikili arama"),
+    WorkloadSpec("Matris", "256×256 FP32 bloklu vektör çarpımı"),
+    WorkloadSpec("Görüntü", "1 MP bulanıklaştırma ve kenar filtresi"),
+    WorkloadSpec("Sıkıştırma", "256 KB LZ77 sıkıştırma ve açma"),
+    WorkloadSpec("Fizik", "256 cisimli 3B etkileşim simülasyonu"),
+    WorkloadSpec("Kripto & Bellek", "ChaCha20, SHA-256 ve 2 MB önbellek gezisi"),
+)
+
 internal val WorkloadsV2 = listOf(
     WorkloadSpec("Tamsayı", "Aritmetik, dallanma ve bit akışı"),
     WorkloadSpec("Matris", "Yoğun çarpım ve önbellek erişimi"),
@@ -107,9 +116,13 @@ internal val WorkloadsV2 = listOf(
 
 internal val WorkloadsV1 = WorkloadsV2.take(3)
 
+internal fun RunResult.isV3(): Boolean = single.size == 6
+
 internal fun RunResult.isV2(): Boolean = single.size == 5
 
 internal fun RunResult.isV1(): Boolean = single.size == 3
+
+internal fun RunResult.isLegacy(): Boolean = !isV3()
 
 internal fun Double?.safeRate(): Double =
     this?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0

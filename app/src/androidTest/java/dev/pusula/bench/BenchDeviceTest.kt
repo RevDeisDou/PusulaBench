@@ -12,7 +12,7 @@ class BenchDeviceTest {
         val result = runBlocking(Dispatchers.Default) {
             Benchmark(cpuCount()).run({ context.temperature() }) { p, _ -> progress.add(p) }
         }
-        assertEquals(61, progress.size)
+        assertEquals(73, progress.size)
         assertEquals(1f, progress.last(), 0f)
         assertTrue(progress.zipWithNext().all { it.first < it.second })
         android.util.Log.i("PusulaTest", "Pinned CPU ${result.core}")
@@ -21,6 +21,6 @@ class BenchDeviceTest {
             History.save(context, result)
             assertEquals(result, History.read(context).first())
         }
-        android.util.Log.i("PusulaTest", "CPU v2 ${result.singleScore} / ${result.multiScore} $result")
+        android.util.Log.i("PusulaTest", "CPU v3 ${result.singleScore} / ${result.multiScore} $result")
     }
 }

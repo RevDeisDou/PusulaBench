@@ -25,7 +25,7 @@ assert all(0 <= ms <= elapsed for ms, _, _ in points)
 assert all(a[0] < b[0] for a,b in zip(points, points[1:]))
 assert all(status is None or 0 <= status <= 6 for _,_,status in points)
 if key == "runs":
-    assert 0 < split < elapsed and len(row[2]) == len(row[3]) == 5
+    assert 0 < split < elapsed and len(row[2]) == len(row[3]) and len(row[2]) in (5, 6)
     assert points[0][0] < split < points[-1][0]
 else:
     assert split is None and len(row[2]) == row[1]

@@ -30,4 +30,12 @@ class ScoreScaleTest {
         assertEquals(6,result.singleScore)
         assertEquals(1,result.multiScore)
     }
+
+    @Test fun v3SixWorkloadScaleAndRoundTrip() {
+        val v3 = RunResult(100, 8, List(6) { 125.0 }, List(6) { 625.0 }, 28.0, 31.0, 6)
+        assertEquals(250, v3.singleScore)
+        assertEquals(1250, v3.multiScore)
+        assertEquals(5.0, v3.scaling, 0.00001)
+        assertEquals(listOf(v3), History.decode(History.encode(listOf(v3))))
+    }
 }
