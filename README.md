@@ -1,8 +1,17 @@
-# Pusula Bench 0.7.0-beta
+# Pusula Bench 0.8.0-beta
 
-Android 6.0 ve üzeri için çevrimdışı CPU ölçümü. Kotlin ve Compose arayüzü JNI üzerinden Rust iş yüklerini çalıştırır. Uygulama arka plana geçerse test iptal edilir. Android 10 ve sonrasında sistem ciddi veya daha yüksek termal durum bildirirse ölçüm sonlandırılır. Her modun son 50 tamamlanmış sonucu yerelde saklanır.
+Android 6.0 ve üzeri için çevrimdışı CPU ve GPU ölçümü. Kotlin ve Compose arayüzü JNI üzerinden Rust CPU iş yüklerini ve EGL14 / OpenGL ES 3.0 üzerinden offscreen GPU iş yüklerini çalıştırır. Uygulama arka plana geçerse test iptal edilir. Android 10 ve sonrasında sistem ciddi veya daha yüksek termal durum bildirirse ölçüm sonlandırılır. Her modun son 50 tamamlanmış sonucu yerelde saklanır.
 
-> **Not:** `v0.7.0-beta` ile **Normal** (~60 sn sürekli saf CPU v3) ve **Stres** modlarının yanına Geekbench 6 tarzı **Modern** modu (~35 sn, kısa patlama + soğuma araları, çalışma zamanı ARM64 donanım ISA hızlandırma: `AES`, `SHA2`, `DotProd`, `I8MM`, `CRC32` ve 8 MiB modern veri setleri) eklenmiştir.
+> **Not:** `v0.8.0-beta` ile 4 sekmeli (**Normal · Modern · GPU · Stres**) yapıya geçilmiştir. Yeni **GPU Modu** VSync sınırı olmadan offscreen OpenGL ES 3.0 FBO’larda 4 gerçekçi grafik iş yükünü ölçer ve gerçek grafik işlemci adını (`Adreno`, `Xclipse`, `Mali`) gösterir.
+
+## GPU Modu • yaklaşık 18 saniye (Offscreen OpenGL ES 3.0)
+
+Ekran yenileme hızı (VSync) sınırına takılmamak için özel offscreen EGL Pbuffer + FBO üzerinde çalışır ve sürücü optimizasyonlarıyla hile yapılmaması için her karede `glFinish()` + `glReadPixels` doğrulaması uygular:
+
+1. **Işın İzleme:** 512×512 3B SDF ışın izleme, yumuşak gölge ve yansıma
+2. **Gölgelendirici:** 1024×1024 64 adımlı yoğun FP32 ALU/trigonometrik gölgelendirici
+3. **Doku & Bellek:** 1024×1024 RGBA8 4 geçişli 25-örnekli doku bant genişliği filtresi
+4. **Geometri:** 65.536 örnekli 3B üçgen sahnesi ve derinlik tamponu (`glDrawArraysInstanced`)
 
 ## Modern Mod • yaklaşık 35 saniye (Burst + Donanım ISA)
 

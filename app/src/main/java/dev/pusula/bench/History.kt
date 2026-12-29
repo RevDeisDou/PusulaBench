@@ -58,4 +58,39 @@ internal object History {
         check(prefs(context).edit().putString("stress", encodeStress(runs)).commit())
         return runs
     }
+    fun gpu(context: Context) = decodeGpu(prefs(context).getString("gpu", null) ?: "[]")
+    fun decodeGpu(raw: String) = rows(raw) {
+        GpuResult(
+            time = getLong(0),
+            renderer = optString(1, ""),
+            vendor = optString(2, ""),
+            glVersion = optString(3, ""),
+            rates = rates(4),
+            startTemp = temp(5),
+            endTemp = temp(6),
+            thermal = optInt(7, -1).takeIf { it >= 0 },
+            trace = traceAt(8),
+            power = powerAt(9),
+        )
+    }
+    fun encodeGpu(runs: List<GpuResult>) = JSONArray().apply {
+        for (r in runs) put(
+            JSONArray()
+                .put(r.time)
+                .put(r.renderer)
+                .put(r.vendor)
+                .put(r.glVersion)
+                .put(JSONArray(r.rates))
+                .put(r.startTemp)
+                .put(r.endTemp)
+                .put(r.thermal)
+                .put(r.trace?.toJson())
+                .put(r.power?.toJson())
+        )
+    }.toString()
+    fun saveGpu(context: Context, result: GpuResult): List<GpuResult> {
+        val runs = (listOf(result) + gpu(context)).take(50)
+        check(prefs(context).edit().putString("gpu", encodeGpu(runs)).commit())
+        return runs
+    }
 }

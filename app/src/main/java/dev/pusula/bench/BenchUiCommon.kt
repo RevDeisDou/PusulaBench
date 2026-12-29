@@ -63,6 +63,9 @@ internal val ApricotTint = Color(0xFF3A2424)
 internal val IndigoModern = Color(0xFF9A8CFF)
 internal val IndigoTint = Color(0xFF1E2248)
 
+internal val EmeraldGpu = Color(0xFF4ADE80)
+internal val EmeraldTint = Color(0xFF103326)
+
 internal val CoralAlert = Color(0xFFFF7A61)
 internal val CoralTint = Color(0xFF3B1E24)
 
@@ -91,6 +94,7 @@ internal val TrLocale: Locale = Locale.forLanguageTag("tr-TR")
 internal enum class BenchMode {
     Normal,
     Modern,
+    Gpu,
     Stress,
 }
 
@@ -117,6 +121,13 @@ internal val WorkloadsModern = listOf(
     WorkloadSpec("Işın İzleme", "3B ışın izleme ve HDR bulanıklaştırma"),
     WorkloadSpec("Sıkıştırma", "1 MB LZ77 sıkıştırma ve doğrulama"),
     WorkloadSpec("Bellek & Graf", "8 MB rastgele önbellek ve graf gezisi"),
+)
+
+internal val WorkloadsGpu = listOf(
+    WorkloadSpec("Işın İzleme", "512×512 3B SDF ışın izleme ve gölge"),
+    WorkloadSpec("Gölgelendirici", "1024×1024 yoğun FP32 ALU hesaplama"),
+    WorkloadSpec("Doku & Bellek", "1024×1024 çok geçişli doku bant genişliği"),
+    WorkloadSpec("Geometri", "65B üçgenli 3B sahne ve derinlik"),
 )
 
 internal val WorkloadsV2 = listOf(
@@ -162,6 +173,15 @@ internal fun formatRateNumber(value: Double): String {
 }
 
 internal fun formatRate(value: Double): String = "${formatRateNumber(value)} iş/s"
+
+internal fun formatFps(value: Double): String {
+    val safe = value.takeIf { it.isFinite() && it > 0.0 } ?: return "—"
+    return when {
+        safe >= 100.0 -> String.format(TrLocale, "%.0f kare/s", safe)
+        safe >= 10.0 -> String.format(TrLocale, "%.1f kare/s", safe)
+        else -> String.format(TrLocale, "%.2f kare/s", safe)
+    }
+}
 
 internal fun formatPercent(value: Double?, decimals: Int = 1): String {
     val safe = value?.takeIf { it.isFinite() } ?: return "—"

@@ -162,6 +162,15 @@ internal fun ModeSelectorCard(
                 )
                 ModeSegmentButton(
                     modifier = Modifier.weight(1f),
+                    title = "GPU",
+                    subtitle = "~18 sn",
+                    selected = selectedMode == BenchMode.Gpu,
+                    accent = EmeraldGpu,
+                    accentTint = EmeraldTint,
+                    onClick = { onSelectMode(BenchMode.Gpu) },
+                )
+                ModeSegmentButton(
+                    modifier = Modifier.weight(1f),
                     title = "Stres",
                     subtitle = "$stressSeconds sn",
                     selected = selectedMode == BenchMode.Stress,
@@ -238,14 +247,14 @@ private fun ModeSegmentButton(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 8.dp),
+                .padding(horizontal = 4.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             Text(
                 text = title,
                 color = if (selected) accent else InkPrimary,
-                fontSize = 13.sp,
+                fontSize = 12.5.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 softWrap = false,

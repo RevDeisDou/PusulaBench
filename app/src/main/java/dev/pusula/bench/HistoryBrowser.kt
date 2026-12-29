@@ -59,6 +59,7 @@ internal enum class HistoryFilter(val label: String) {
     All("Tümü"),
     CpuV2("Normal"),
     Modern("Modern"),
+    Gpu("GPU"),
     CpuV1("Eski profil"),
     Stress("Stres"),
 }
@@ -75,6 +76,10 @@ internal sealed interface HistoryEntry {
         override val time: Long get() = run.time
     }
 
+    data class Gpu(override val key: String, val result: GpuResult) : HistoryEntry {
+        override val time: Long get() = result.time
+    }
+
     data class Stress(override val key: String, val result: StressResult) : HistoryEntry {
         override val time: Long get() = result.time
     }
@@ -85,6 +90,7 @@ internal fun historyRows(
     stressHistory: List<StressResult>,
     selectedFilter: HistoryFilter,
     modernHistory: List<RunResult> = emptyList(),
+    gpuHistory: List<GpuResult> = emptyList(),
 ): List<HistoryEntry> =
     buildList {
         if (selectedFilter == HistoryFilter.All || selectedFilter == HistoryFilter.CpuV2 || selectedFilter == HistoryFilter.CpuV1) {
@@ -93,7 +99,7 @@ internal fun historyRows(
                     HistoryFilter.All -> true
                     HistoryFilter.CpuV2 -> run.isV3()
                     HistoryFilter.CpuV1 -> run.isLegacy()
-                    HistoryFilter.Modern, HistoryFilter.Stress -> false
+                    HistoryFilter.Modern, HistoryFilter.Gpu, HistoryFilter.Stress -> false
                 }
                 if (match) add(HistoryEntry.Normal("n_${run.time}_$index", run))
             }
@@ -101,6 +107,11 @@ internal fun historyRows(
         if (selectedFilter == HistoryFilter.All || selectedFilter == HistoryFilter.Modern) {
             modernHistory.forEachIndexed { index, run ->
                 add(HistoryEntry.Modern("m_${run.time}_$index", run))
+            }
+        }
+        if (selectedFilter == HistoryFilter.All || selectedFilter == HistoryFilter.Gpu) {
+            gpuHistory.forEachIndexed { index, result ->
+                add(HistoryEntry.Gpu("g_${result.time}_$index", result))
             }
         }
         if (selectedFilter == HistoryFilter.All || selectedFilter == HistoryFilter.Stress) {
@@ -119,6 +130,8 @@ internal fun HistoryBrowser(
     onStress: (StressResult) -> Unit,
     modernHistory: List<RunResult> = emptyList(),
     onModern: (RunResult) -> Unit = onNormal,
+    gpuHistory: List<GpuResult> = emptyList(),
+    onGpu: (GpuResult) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
 
@@ -127,25 +140,27 @@ internal fun HistoryBrowser(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    val counts = remember(history, modernHistory, stressHistory) {
+    val counts = remember(history, modernHistory, gpuHistory, stressHistory) {
         val current = history.count { it.isV3() }
         val legacy = history.count { it.isLegacy() }
         val modern = modernHistory.size
+        val gpu = gpuHistory.size
         val stress = stressHistory.size
         mapOf(
-            HistoryFilter.All to (history.size + modern + stress),
+            HistoryFilter.All to (history.size + modern + gpu + stress),
             HistoryFilter.CpuV2 to current,
             HistoryFilter.Modern to modern,
+            HistoryFilter.Gpu to gpu,
             HistoryFilter.CpuV1 to legacy,
             HistoryFilter.Stress to stress,
         )
     }
 
-    val entries = remember(history, modernHistory, stressHistory, selectedFilter) {
-        historyRows(history, stressHistory, selectedFilter, modernHistory)
+    val entries = remember(history, modernHistory, gpuHistory, stressHistory, selectedFilter) {
+        historyRows(history, stressHistory, selectedFilter, modernHistory, gpuHistory)
     }
 
-    val totalCount = history.size + modernHistory.size + stressHistory.size
+    val totalCount = history.size + modernHistory.size + gpuHistory.size + stressHistory.size
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     MaterialTheme(colorScheme = PusulaColorScheme) {
@@ -211,6 +226,10 @@ internal fun HistoryBrowser(
                                     run = entry.run,
                                     isModern = true,
                                     onClick = { onModern(entry.run) },
+                                )
+                                is HistoryEntry.Gpu -> GpuHistoryRow(
+                                    result = entry.result,
+                                    onClick = { onGpu(entry.result) },
                                 )
                                 is HistoryEntry.Stress -> StressHistoryRow(
                                     result = entry.result,
@@ -303,12 +322,14 @@ private fun HistoryFilterRow(
             val isSelected = filter == selected
             val accent = when (filter) {
                 HistoryFilter.Modern -> IndigoModern
+                HistoryFilter.Gpu -> EmeraldGpu
                 HistoryFilter.Stress, HistoryFilter.CpuV1 -> Apricot
                 HistoryFilter.All, HistoryFilter.CpuV2 -> Turquoise
             }
             val bg = when {
                 !isSelected -> NavySurface
                 filter == HistoryFilter.Modern -> IndigoTint
+                filter == HistoryFilter.Gpu -> EmeraldTint
                 filter == HistoryFilter.Stress || filter == HistoryFilter.CpuV1 -> ApricotTint
                 else -> TurquoiseTint
             }
@@ -462,6 +483,113 @@ private fun NormalHistoryRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+
+            ChevronGlyph(
+                modifier = Modifier.size(16.dp),
+                color = InkMuted,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GpuHistoryRow(
+    result: GpuResult,
+    onClick: () -> Unit,
+) {
+    val tempSummary = formatRowTemp(result.startTemp, result.endTemp)
+    val gpuPower = result.power?.averageWatts?.takeIf { it.isFinite() && it >= 0.0 }
+        ?.let { "Ort. ${formatWatts(it)}" }
+    val extras = listOfNotNull(tempSummary, gpuPower).joinToString(" · ")
+    val renderer = result.renderer.trim()
+    val shape = RoundedCornerShape(15.dp)
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(role = Role.Button, onClick = onClick),
+        color = NavySurface,
+        shape = shape,
+        border = BorderStroke(1.dp, NavyBorder),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 13.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(EmeraldGpu.copy(alpha = 0.75f)),
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = formatTimestamp(result.time),
+                        color = InkSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    MiniBadge(text = "GPU", color = EmeraldGpu, bg = EmeraldTint)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    InlineMetric(
+                        label = "Puan",
+                        value = formatScore(result.score),
+                        dotColor = EmeraldGpu,
+                    )
+                }
+
+                if (renderer.isNotEmpty() || extras.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (renderer.isNotEmpty()) {
+                            Text(
+                                text = renderer,
+                                color = InkMuted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
+                        if (extras.isNotEmpty()) {
+                            Text(
+                                text = if (renderer.isNotEmpty()) "· $extras" else extras,
+                                color = InkMuted,
+                                fontSize = 11.sp,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
                 }
             }
 
