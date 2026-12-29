@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
             battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
                 ?.takeIf { it in -500..1000 }?.div(10.0),
             battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)?.takeIf { it >= 0 }?.let { it != 0 },
-            getSystemService(PowerManager::class.java).isPowerSaveMode, thermal(), busy
+            getSystemService(PowerManager::class.java)?.isPowerSaveMode == true, thermal(), busy
         )
     }
 

@@ -1,8 +1,8 @@
-# Pusula Bench 0.5.0-beta
+# Pusula Bench 0.5.1-beta
 
-Android 7 ve üzeri için çevrimdışı CPU ölçümü. Kotlin ve Compose arayüzü JNI üzerinden Rust iş yüklerini çalıştırır. Uygulama arka plana geçerse test iptal edilir. Android 10 ve sonrasında sistem ciddi veya daha yüksek termal durum bildirirse ölçüm sonlandırılır. Her modun son 50 tamamlanmış sonucu yerelde saklanır.
+Android 6.0 ve üzeri için çevrimdışı CPU ölçümü. Kotlin ve Compose arayüzü JNI üzerinden Rust iş yüklerini çalıştırır. Uygulama arka plana geçerse test iptal edilir. Android 10 ve sonrasında sistem ciddi veya daha yüksek termal durum bildirirse ölçüm sonlandırılır. Her modun son 50 tamamlanmış sonucu yerelde saklanır.
 
-> **Not:** Bu sürüm erken beta (`v0.5.0-beta`) aşamasındadır ve şu ana kadar fiziksel olarak Xiaomi 17 (Android 16) üzerinde doğrulanmıştır. MediaTek, Exynos ve diğer Android sürümlerinde davranış farklılık gösterebilir.
+> **Not:** Bu sürüm erken beta (`v0.5.1-beta`) aşamasındadır ve şu ana kadar fiziksel olarak Xiaomi 17 (Android 16) üzerinde doğrulanmıştır. Android 6.0 (API 23) desteği eklenmiştir (Android 6’da Shizuku devre dışıdır, çekirdek sayaçları doğrudan okunur). MediaTek, Exynos ve eski Android sürümlerinde davranış farklılık gösterebilir.
 
 ## V0.5 pil gücü
 

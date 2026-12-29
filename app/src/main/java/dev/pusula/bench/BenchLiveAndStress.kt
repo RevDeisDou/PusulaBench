@@ -53,8 +53,10 @@ internal fun MonitoringStatusCard(
     enabled: Boolean,
 ) {
     val statusText = monitoring.ifBlank { "Standart izleme" }
-    val hasShizukuActive = monitoring.lowercase(TrLocale) == "shizuku etkin"
-    val dotColor = if (hasShizukuActive) Turquoise else Apricot
+    val lowerStatus = monitoring.lowercase(TrLocale)
+    val hasShizukuActive = lowerStatus == "shizuku etkin"
+    val isDirectLegacy = lowerStatus == "doğrudan izleme"
+    val dotColor = if (hasShizukuActive || isDirectLegacy) Turquoise else Apricot
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -86,7 +88,7 @@ internal fun MonitoringStatusCard(
                 modifier = Modifier.weight(1f),
             )
 
-            if (enabled) {
+            if (enabled && !isDirectLegacy) {
                 val buttonShape = RoundedCornerShape(9.dp)
                 Surface(
                     color = if (hasShizukuActive) TurquoiseTint else NavySurfaceElevated,

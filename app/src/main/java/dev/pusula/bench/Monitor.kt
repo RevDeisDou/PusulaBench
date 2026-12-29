@@ -4,12 +4,16 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.os.Process
 import android.os.SystemClock
 import androidx.annotation.Keep
+import androidx.annotation.RequiresApi
 import java.io.File
 import rikka.shizuku.Shizuku
+import rikka.shizuku.ShizukuProvider
 
 data class LiveSample(val appPercent: Double?, val usage: List<Double?>, val mhz: List<Int?>, val power: PowerStats? = null)
 
@@ -19,13 +23,44 @@ private fun cpuStats() = runCatching {
     }
 }.getOrDefault("")
 
+// rikka.shizuku:api requires API 24 (java.util.function.Predicate).
+// On Android 6.0 (API 23), /proc/stat is readable directly, so skip Shizuku init.
+class ShizukuCompatProvider : ShizukuProvider() {
+    override fun onCreate(): Boolean =
+        if (Build.VERSION.SDK_INT >= 24) super.onCreate() else true
+
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? =
+        if (Build.VERSION.SDK_INT >= 24) super.call(method, arg, extras) else null
+}
+
 @Keep
 class CpuReader : ICpuReader.Stub() {
     override fun sample() = cpuStats()
     override fun destroy() = kotlin.system.exitProcess(0)
 }
 
-internal class Monitoring(context: Context, private val status: (String) -> Unit) {
+internal class Monitoring(context: Context, status: (String) -> Unit) {
+    private val bridge: ShizukuBridge? =
+        if (Build.VERSION.SDK_INT >= 24) ShizukuBridge(context, status) else null
+
+    init {
+        if (bridge == null) status("Doğrudan izleme")
+    }
+
+    fun connect() {
+        if (Build.VERSION.SDK_INT >= 24) bridge?.connect()
+    }
+
+    fun stats() =
+        (if (Build.VERSION.SDK_INT >= 24) bridge?.stats() else null) ?: cpuStats()
+
+    fun close() {
+        if (Build.VERSION.SDK_INT >= 24) bridge?.close()
+    }
+}
+
+@RequiresApi(24)
+private class ShizukuBridge(context: Context, private val status: (String) -> Unit) {
     private val args = Shizuku.UserServiceArgs(ComponentName(context, CpuReader::class.java))
         .daemon(false).processNameSuffix("cpu_reader").version(BuildConfig.VERSION_CODE)
     @Volatile private var reader: ICpuReader? = null
@@ -74,7 +109,7 @@ internal class Monitoring(context: Context, private val status: (String) -> Unit
             }
         }.onFailure { reset() }
     }
-    fun stats() = runCatching { reader?.sample() }.getOrNull() ?: cpuStats()
+    fun stats() = runCatching { reader?.sample() }.getOrNull()
     fun close() {
         Shizuku.removeBinderReceivedListener(ready)
         Shizuku.removeBinderDeadListener(dead)
